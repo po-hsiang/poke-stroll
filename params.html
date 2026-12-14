@@ -681,8 +681,8 @@
                     </tr>
                     <tr>
                         <td class="name">poke</td>
-                        <td class="range">id(選填)</td>
-                        <td class="desc">開心跳一下 + 冒愛心(跟滑鼠右鍵點本體同一種互動)。帶 <code>id</code> 只戳該圖鑑編號的成員, 不帶就全員; <b>正被滑鼠抓在手上的戳不動</b>, 回執的 <code>count</code> 也不算牠</td>
+                        <td class="range">id(選填)<br>key(選填)</td>
+                        <td class="desc">開心跳一下 + 冒愛心(跟滑鼠右鍵點本體同一種互動)。帶 <code>key</code> 只戳那個代號的那一隻(不在場上就是 <code>count: 0</code>), 帶 <code>id</code> 只戳該圖鑑編號的成員, 都不帶就全員; <b>正被滑鼠抓在手上的戳不動</b>, 回執的 <code>count</code> 也不算牠</td>
                     </tr>
                     <tr>
                         <td class="name">burst</td>
@@ -691,13 +691,13 @@
                     </tr>
                     <tr>
                         <td class="name">join</td>
-                        <td class="range">id(選填, 1 ~ 1025)</td>
-                        <td class="desc">加入一隻<b>常駐</b>成員(會留下來散步, 不是路過的客串)。帶 <code>id</code> 指定誰入隊, 不帶就照 <code>minId</code> / <code>maxId</code> 隨機抽; 回執的 <code>id</code> 告訴你誰來了。隊伍上限與 <code>count</code> 參數同一個天花板(50), 滿了回 <code>party is full</code></td>
+                        <td class="range">id(選填, 1 ~ 1025)<br>label(選填, 文字)<br>key(選填, 文字)</td>
+                        <td class="desc">加入一隻<b>常駐</b>成員(會留下來散步, 不是路過的客串)。帶 <code>id</code> 指定誰入隊, 不帶就照 <code>minId</code> / <code>maxId</code> 隨機抽; 回執的 <code>id</code> 告訴你誰來了。隊伍上限與 <code>count</code> 參數同一個天花板(50), 滿了回 <code>party is full</code>。帶 <code>label</code> 名牌改寫那段文字(最多 24 個字, 一律當純文字); 帶 <code>key</code> 給這一隻一個代號——<b>同一個 key 只會有一隻</b>, 已經在隊上就不再加、那一隻跳一下當作回應(回執帶 <code>existing: true</code>), 所以串接方不必自己記「誰來過了」, 每次都送同一道 join 就好。有 <code>key</code> 沒 <code>id</code> 時, 編號是從 key 算出來的: 同一個 key 每次都是同一隻</td>
                     </tr>
                     <tr>
                         <td class="name">leave</td>
-                        <td class="range">id(選填)</td>
-                        <td class="desc">送走一隻常駐成員。帶 <code>id</code> 指定送誰(同編號多隻就送最晚入隊的), 不帶就隨機挑; 回執的 <code>id</code> 告訴你誰走了。<b>最後一隻不送</b>(回 <code>last one standing</code>); 正在追的果實會一併收走, 不留孤兒果實; 正被滑鼠抓在手上的會先自動鬆手</td>
+                        <td class="range">id(選填)<br>key(選填)</td>
+                        <td class="desc">送走一隻常駐成員。帶 <code>key</code> 送那個代號的那一隻(不在場上回 <code>key not found</code>), 帶 <code>id</code> 指定圖鑑編號(同編號多隻就送最晚入隊的), 都不帶就隨機挑; 回執的 <code>id</code> 告訴你誰走了。<b>最後一隻不送</b>(回 <code>last one standing</code>); 正在追的果實會一併收走, 不留孤兒果實; 正被滑鼠抓在手上的會先自動鬆手</td>
                     </tr>
                     <tr>
                         <td class="name">feed</td>
@@ -707,7 +707,7 @@
                     <tr>
                         <td class="name">roster</td>
                         <td class="range">—</td>
-                        <td class="desc"><b>查詢</b>目前常駐陣容, 不動畫面。回執帶 <code>count</code>(總數)與 <code>roster</code> 陣列, 每隻是 <code>{ id, name, shiny, size }</code>(圖鑑編號 / 繁體中文名 / 是否色違 / 體型倍率 0.6 小、0.8 中、1 大)。要做陣容面板、投票名單之類的整合, 資料從這裡拿</td>
+                        <td class="desc"><b>查詢</b>目前常駐陣容, 不動畫面。回執帶 <code>count</code>(總數)與 <code>roster</code> 陣列, 每隻是 <code>{ id, name, shiny, size }</code>(圖鑑編號 / 繁體中文名 / 是否色違 / 體型倍率 0.6 小、0.8 中、1 大); 有自訂名牌文字或代號的那幾隻多帶 <code>label</code> / <code>key</code>。要做陣容面板、投票名單之類的整合, 資料從這裡拿</td>
                     </tr>
                 </tbody>
             </table>
@@ -716,7 +716,7 @@
         <div class="card rules" style="margin-bottom:16px">
             <ul>
                 <li><b>訊息格式</b>: <code>{ ns: 'poke-stroll', cmd: '…', …參數 }</code>。沒帶 <code>ns</code> 的訊息一律無視——父頁面常有別的 iframe 在互傳訊息, 不是寄給我們的信不拆。</li>
-                <li><b>回執</b>: 每道指令都回 <code>{ ns, re, ok, count?, id?, roster?, reason? }</code> 給發送方; <code>reason</code> 可能是 <code>unknown cmd</code> / <code>id must be 1~1025</code> / <code>id not found</code> / <code>cameo pools not loaded</code> / <code>page hidden</code>(背景分頁不演視覺效果) / <code>rate limited</code> / <code>party is full</code> / <code>last one standing</code> / <code>berry is off</code> / <code>everyone is busy</code> / <code>count must be &gt;= 1</code>。</li>
+                <li><b>回執</b>: 每道指令都回 <code>{ ns, re, ok, count?, id?, key?, existing?, roster?, reason? }</code> 給發送方; <code>reason</code> 可能是 <code>unknown cmd</code> / <code>id must be 1~1025</code> / <code>id not found</code> / <code>key not found</code> / <code>cameo pools not loaded</code> / <code>page hidden</code>(背景分頁不演視覺效果) / <code>rate limited</code> / <code>party is full</code> / <code>last one standing</code> / <code>berry is off</code> / <code>everyone is busy</code> / <code>count must be &gt;= 1</code>。</li>
                 <li><b>節流</b>: 每秒最多 <code>remoteRateLimit</code>(預設 10)道, 超額整道丟棄——高頻灌指令也拖不垮渲染。</li>
                 <li><b>總開關</b>: <code>?remote=off</code> 後完全靜默(連回執都不給, 像沒這功能)。</li>
                 <li><b>刻意不驗 origin</b>: 指令全是無害的視覺效果、無機密無狀態, 最壞情況是有人在他自己的頁面上讓皮卡丘跳舞。要鎖就直接 <code>remote=off</code>。</li>
@@ -757,6 +757,10 @@
                         <td class="name">純文字一行</td>
                         <td class="desc">從整行挑指令。只認「<b>前綴 + 已知指令</b>」這個組合, 所以整行包在別的協定裡(前面有時戳、路由前綴之類)也挑得出來, 又不會把隨便一個驚嘆號當成指令</td>
                     </tr>
+                    <tr>
+                        <td class="name">:名字!… PRIVMSG #房間 :內容</td>
+                        <td class="desc">許多文字協定共用的寫法: 冒號後到 <code>!</code> 為止是 <code>sender</code>, 指令只從「內容」挑。最前面有 <code>@display-name=小明;…</code> 這種附註的話, 拿來當顯示用的名字</td>
+                    </tr>
                 </tbody>
             </table>
         </div>
@@ -792,11 +796,19 @@
                     <tr><td class="name">prefix</td><td class="def">!</td>
                         <td class="desc">文字指令的前綴</td></tr>
                     <tr><td class="name">allow</td><td class="def">全部</td>
-                        <td class="desc">指令白名單, 逗號分隔(如 <code>allow=feed,poke</code>)。看不懂的名稱會被剔除</td></tr>
+                        <td class="desc">指令白名單, 逗號分隔(如 <code>allow=feed,poke</code>)。看不懂的名稱會被剔除; 要<b>一個都不收</b>得明講 <code>allow=none</code></td></tr>
                     <tr><td class="name">cooldown</td><td class="def">3000</td>
                         <td class="desc"><b>同一個 sender 的冷卻 ms</b>。widget 端的節流是「全場」額度, 這一層讓額度不會被單一來源一口氣吃光。<code>0</code> = 不擋</td></tr>
                     <tr><td class="name">q</td><td class="def">—</td>
                         <td class="desc">轉交給 widget 的參數, 例 <code>q=theme%3Dgrass%26count%3D6</code>(記得 URL 編碼: <code>=</code> 是 <code>%3D</code>、<code>&amp;</code> 是 <code>%26</code>)</td></tr>
+                    <tr><td class="name">presence</td><td class="def">off</td>
+                        <td class="desc"><b>到場名單</b>: <code>on</code> = 誰發過訊息, 誰就有一隻掛著自己名字的常駐成員; 再發一則, 他那一隻跳一下。認人靠 <code>sender</code>, 牌子寫顯示用的名字(沒有就寫 sender), 同一個人每次都是同一隻</td></tr>
+                    <tr><td class="name">presenceMax</td><td class="def">12</td>
+                        <td class="desc">名單最多幾位(1 ~ 49)。滿了之後, 新來的人會請<b>最久沒出聲</b>的那一位先離場</td></tr>
+                    <tr><td class="name">presenceIdle</td><td class="def">20</td>
+                        <td class="desc">安靜幾<b>分鐘</b>就離場(0 ~ 1440), 再開口就回來。<code>0</code> = 不因為安靜而離場</td></tr>
+                    <tr><td class="name">presenceSkip</td><td class="def">—</td>
+                        <td class="desc">不列入名單的 sender, 逗號分隔、不分大小寫(例如頁面主人自己、自動發訊息的帳號)</td></tr>
                     <tr><td class="name">status</td><td class="def">on</td>
                         <td class="desc">左上角的狀態列(連上了沒、送出幾道、最近一道)。<code>off</code> 收起來</td></tr>
                 </tbody>
@@ -808,6 +820,7 @@
                 <li><b>保活</b>: 來源送 <code>PING</code> 會自動回 <code>PONG</code>(許多文字協定的慣例)。</li>
                 <li><b>除錯</b>: 回執若是 <code>ok:false</code> 會印在 console——不必猜是「沒送到」還是「送到了但被拒絕」。</li>
                 <li><b>兩層防護</b>: 橋接頁擋同來源的高頻, widget 端另有全場每秒節流, 兩層各管各的。</li>
+                <li><b>到場名單怎麼開</b>: <code>bridge.html?ws=…&amp;presence=on&amp;allow=none&amp;q=count%3D1%26labels%3D小明%26nametag%3Don</code>——開場只有一隻、掛「小明」, 之後每個發訊息的人各多一隻; <code>allow=none</code> 表示來源不能下指令, 只算到場。名字上不上畫面看 widget 的 <code>nametag</code>, 沒有滑鼠的環境記得帶 <code>nametag=on</code>。</li>
             </ul>
         </div>
 
@@ -907,6 +920,8 @@
           desc: '名牌：頭頂上的「No.25 皮卡丘」（繁體中文官方譯名，對照表 pokemon_names.js 隨 widget 一起送，不打 API）。認得出名字才有話題；編號則是給嵌入方看的——想把牠釘進陣容就是 ?ids=25 的那個 25，滑鼠移上去就抄得到。hover = 滑鼠移到那一隻身上才浮出來（預設）：OBS 與 pointer-events: none 的 iframe 本來就沒有滑鼠碰得到，等於預設不出現、畫面維持乾淨。on = 一直掛著（OBS 沒有滑鼠，想讓名字上鏡就用這個；導覽與活動看板也適用）。off = 完全不做（連元素都不會產生）。名牌自帶深色底 + 淺色字，白底深底都讀得到；色違的名字是金色的。⚠️ 站得近時左邊那隻的名牌會被右邊鄰居的身體壓住——每一隻的堆疊層級按 X 座標排，名牌只在「同一隻的本體之間」保證在最上層（跟對話框同一個限制，見 bubbleLayer）。count 開很大又想讓名字都看得到，就把 personalSpace 調大讓牠們站散一點。與 bubblePosition=top 搭配時，對話框會自動往上讓開一層（僅 on 模式；hover 模式的名牌在上層，滑過去蓋住的是對話框而不是名字）' },
         { name: 'nametagSize',    type: 'int',   range: '6 ~ 40',        def: '11',     group: '名牌', sample: 'nametag=on&nametagSize=18',
           desc: '名牌字級 px。不跟體型縮放——名字是拿來讀的，小隻的名字更小只會更難讀。OBS 疊在 1080p 畫面上時建議放大到 14 ~ 18' },
+        { name: 'labels',         type: 'list',  range: '最多 50 個，每個最多 24 字', def: '—', group: '名牌', sample: 'count=1&labels=小明&nametag=on',
+          desc: '開場成員的名牌文字，逗號分隔、照順序對（第一個給第一隻），空著的位置不改。有給的那一隻，名牌只寫這段文字（不寫「No.編號 名字」）——只放一隻、掛上自己的名字就是 count=1&labels=小明。牌子要回答的問題從「這是哪一種」變成「這是誰的」。換行與控制字元當成空白，內容一律當純文字。後來才入隊的要掛名字，走遙控 join 的 label' },
         { name: 'shinyChance',    type: 'float', range: '0 ~ 1',         def: '1/100',  group: '色違', sample: 'shinyChance=1',
           desc: '每一隻獨立擲骰出現色違的機率（預設調得比正作的 1/4096 高很多，直播才熱鬧）。色違登場時必定亮出金色閃光對話框 + 星星四散特效，且該對話框有 4 秒保護期，不會被隨後的心情或被戳的愛心蓋掉' },
         { name: 'shinyBurstDuration', type: 'int', range: '100 ~ 10000', def: '1500',   group: '色違', sample: 'shinyChance=1&shinyBurstDuration=3000',
@@ -1088,6 +1103,7 @@
         { label: '名牌放大（疊 1080p 畫面看得清楚）', query: 'nametag=on&nametagSize=18' },
         { label: '看名牌配色違金字（全員色違）', query: 'nametag=on&shinyChance=1&count=6' },
         { label: '完全不要名牌', query: 'nametag=off' },
+        { label: '只放一隻，頭上掛自己的名字', query: 'count=1&labels=小明&nametag=on' },
         { label: '掙扎更激烈（抓在手上扭得更兇）', query: 'dragStruggleRate=4' },
         { label: '純觀賞（不給抓，右鍵仍可戳）', query: 'drag=off' },
     ];

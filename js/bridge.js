@@ -13,7 +13,7 @@
 // 來源想送什麼格式都行，三種都收：
 //   1. JSON 指令   {"cmd":"feed","count":2}
 //   2. JSON 文字   {"sender":"svc-a","text":"...!feed 2..."}
-//   3. 純文字一行  「...!feed 2...」
+//   3. 純文字一行  「...!feed 2...」（行裡寫得出是誰發的，就連發訊者一起認，見 parseSenderLine）
 // 文字模式只認「前綴 + 已知指令」這個組合（預設 !feed / !poke / …），
 // 所以整行包在別的協定裡（前面有時戳、路由前綴之類）也挑得出來，
 // 又不會把隨便一個驚嘆號當成指令。
@@ -41,6 +41,9 @@ function parseBridgeConfig(search) {
     const allowRaw = (qs.get('allow') ?? '').split(',')
         .map(s => s.trim().toLowerCase())
         .filter(s => BRIDGE_CMDS.includes(s));
+    // allow=none：一個指令詞都不收。「全部看不懂就當沒帶」是防打錯字靜靜全鎖，
+    // 所以要全鎖得明講——只想用到場名單、不想讓來源下任何指令時用這個
+    const allowNone = (qs.get('allow') ?? '').trim().toLowerCase() === 'none';
     return {
         ws: qs.get('ws') ?? null,
         poll: qs.get('poll') ?? null,
@@ -49,7 +52,13 @@ function parseBridgeConfig(search) {
         hello: (qs.get('hello') ?? '').split('|').filter(Boolean),
         prefix: qs.get('prefix') || '!',
         // 沒帶 allow 就是全開；帶了但全部看不懂，也當作沒帶（不要靜靜地全鎖）
-        allow: new Set(allowRaw.length ? allowRaw : BRIDGE_CMDS),
+        allow: new Set(allowNone ? [] : allowRaw.length ? allowRaw : BRIDGE_CMDS),
+        // 到場名單（見 makeBridgePresence）：誰發過訊息，誰就有一隻掛著自己名字的常駐成員
+        presence: (qs.get('presence') ?? 'off').toLowerCase() === 'on' ? 'on' : 'off',
+        presenceMax: Math.round(num('presenceMax', 12, 1, 49)),
+        presenceIdle: num('presenceIdle', 20, 0, 1440), // 分鐘；0 = 不因為安靜而離場
+        presenceSkip: new Set((qs.get('presenceSkip') ?? '').split(',')
+            .map(s => s.trim().toLowerCase()).filter(Boolean)),
         cooldown: num('cooldown', 3000, 0, 600000),
         // 傳給 widget 的參數：bridge.html?q=theme%3Dgrass 就是橋接 + 草地主題
         query: (qs.get('q') ?? '').replace(/^\?/, ''),
@@ -59,7 +68,7 @@ function parseBridgeConfig(search) {
 
 // 指令名 + 一個參數 → 遙控訊息。不在白名單上的回 null；
 // 參數看不懂就當作沒帶（widget 端本來就有「不帶就隨機」的行為）
-function bridgeCommand(name, arg, cfg) {
+function bridgeCommand(name, arg, cfg, more) {
     if (!BRIDGE_CMDS.includes(name) || !cfg.allow.has(name)) return null;
     const n = Number(arg);
     const num = arg !== undefined && arg !== null && arg !== '' && Number.isFinite(n)
@@ -67,7 +76,13 @@ function bridgeCommand(name, arg, cfg) {
     if (name === 'drop') return { cmd: 'spawn', delivery: true };
     if (name === 'feed') return num !== null && num >= 1 ? { cmd: 'feed', count: num } : { cmd: 'feed' };
     if (name === 'spawn' || name === 'poke' || name === 'join' || name === 'leave') {
-        return num !== null && num >= 1 && num <= 1025 ? { cmd: name, id: num } : { cmd: name };
+        const out = num !== null && num >= 1 && num <= 1025 ? { cmd: name, id: num } : { cmd: name };
+        // 代號與名牌文字：只有 JSON 指令帶得了（文字指令就一個數字參數）。
+        // 內容交給 widget 那一端清理，這裡只擋型別
+        const plain = v => typeof v === 'string' || typeof v === 'number';
+        if (name !== 'spawn' && plain(more?.key)) out.key = more.key;
+        if (name === 'join' && plain(more?.label)) out.label = more.label;
+        return out;
     }
     return { cmd: name }; // burst / roster 不吃參數
 }
@@ -84,8 +99,27 @@ function parseBridgeLine(text, cfg) {
     return bridgeCommand(words[at].slice(cfg.prefix.length).toLowerCase(), words[at + 1], cfg);
 }
 
-// 來源送來的一則訊息 → { sender, msg }。sender 只用來算冷卻，沒有就不算。
-// JSON 或純文字都收；解析不出指令時 msg 是 null
+// 一行文字裡寫得出「誰發的」的那種 → { sender, name, text }；不是那個形狀就回 null。
+// 認的是許多文字協定共用的寫法（最前面那串 @… 是選用的附註）：
+//   :xiaoming!id@host PRIVMSG #room :大家好
+//   @display-name=小明;color=#fff :xiaoming!id@host PRIVMSG #room :大家好
+// sender 是冒號後到 ! 為止那一段，冷卻與到場名單都靠它認人；附註裡有 display-name
+// 就拿來當顯示用的名字——sender 多半是全小寫的帳號，顯示名稱才是那個人自己打的樣子
+function parseSenderLine(line) {
+    if (typeof line !== 'string') return null;
+    const m = line.match(/^(?:@(\S*) +)?:([^\s!@]+)\S* +PRIVMSG +\S+ +:?(.*)$/);
+    if (!m) return null;
+    const shown = (m[1] ?? '').split(';').find(pair => pair.startsWith('display-name='));
+    // 附註值的跳脫寫法：\s 是空白、\: 是分號，其餘的反斜線拿掉留下後面那個字
+    const name = shown
+        ? shown.slice('display-name='.length)
+            .replace(/\\(.)/g, (_, c) => (c === 's' || c === 'r' || c === 'n' ? ' ' : c === ':' ? ';' : c))
+        : '';
+    return { sender: m[2], name: name.trim() || null, text: m[3] };
+}
+
+// 來源送來的一則訊息 → { sender, name, msg }。sender 用來算冷卻與到場名單，沒有就不算；
+// name 是顯示用的名字（來源有給才有）。JSON 或純文字都收；解析不出指令時 msg 是 null
 function bridgeMessageToCommand(raw, cfg) {
     let data = raw;
     if (typeof raw === 'string') {
@@ -94,20 +128,25 @@ function bridgeMessageToCommand(raw, cfg) {
         if (trimmed.startsWith('{')) {
             try { data = JSON.parse(trimmed); } catch (e) { data = null; }
         }
-        // 不是 JSON（或 JSON 壞掉）就當一行文字處理
+        // 不是 JSON（或 JSON 壞掉）就當一行文字處理。行裡寫得出發訊者的，
+        // 指令只從「內容」那一段挑——別把名字或房間名裡的字當成指令
         if (!data || typeof data !== 'object') {
-            return { sender: null, msg: parseBridgeLine(raw, cfg) };
+            const who = parseSenderLine(raw);
+            return who
+                ? { sender: who.sender, name: who.name, msg: parseBridgeLine(who.text, cfg) }
+                : { sender: null, name: null, msg: parseBridgeLine(raw, cfg) };
         }
     }
-    if (!data || typeof data !== 'object') return { sender: null, msg: null };
+    if (!data || typeof data !== 'object') return { sender: null, name: null, msg: null };
     const sender = typeof data.sender === 'string' ? data.sender
         : typeof data.user === 'string' ? data.user : null;
-    if (typeof data.text === 'string') return { sender, msg: parseBridgeLine(data.text, cfg) };
+    const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : null;
+    if (typeof data.text === 'string') return { sender, name, msg: parseBridgeLine(data.text, cfg) };
     if (typeof data.cmd === 'string') {
-        const name = data.cmd.trim().toLowerCase();
-        return { sender, msg: bridgeCommand(name, name === 'feed' ? data.count : data.id, cfg) };
+        const cmd = data.cmd.trim().toLowerCase();
+        return { sender, name, msg: bridgeCommand(cmd, cmd === 'feed' ? data.count : data.id, cfg, data) };
     }
-    return { sender, msg: null };
+    return { sender, name, msg: null };
 }
 
 // 同一個來源的冷卻。widget 端也有節流，但那是「全場」的額度——
@@ -130,6 +169,49 @@ function makeBridgeGate(cooldownMs) {
     };
 }
 
+// 到場名單：誰發過訊息，誰就有一隻掛著自己名字的常駐成員；再發一則，他那一隻跳一下。
+// 這裡只記「誰、最後一次是什麼時候」並決定要送哪幾道指令，不碰 DOM 也不碰連線。
+//
+// 每一則都送 join，而不是「第一次 join、之後 poke」：widget 那一端認得 key，已經在的
+// 那一隻只會跳一下、不會多一隻。這樣 widget 重新載入、兩邊的名單對不上時，
+// 下一則訊息自己就補回來了——這一層不必去聽回執、也不必猜對面現在有誰
+function makeBridgePresence(cfg) {
+    const seen = new Map(); // key → 最後一次發訊息的時刻
+    const idleMs = cfg.presenceIdle * 60000;
+    return {
+        // 一則訊息 → 要送的指令（0 ~ 2 道）
+        touch(sender, name, at) {
+            const key = String(sender ?? '').trim().toLowerCase();
+            if (!key || cfg.presenceSkip.has(key)) return [];
+            const out = [];
+            if (!seen.has(key) && seen.size >= cfg.presenceMax) {
+                // 滿了：請最久沒出聲的那一位先離場。名額用完就不理新來的話，
+                // 剛開口的人看不到自己那一隻——這個功能對後到的人就等於不存在
+                let oldest = null;
+                for (const [k, t] of seen) if (oldest === null || t < seen.get(oldest)) oldest = k;
+                seen.delete(oldest);
+                out.push({ cmd: 'leave', key: oldest });
+            }
+            seen.set(key, at);
+            out.push({ cmd: 'join', key, label: name || String(sender).trim() });
+            return out;
+        },
+        // 太久沒出聲的離場（presenceIdle 分鐘；0 = 不清）。回傳要送的 leave
+        sweep(at) {
+            const out = [];
+            if (!idleMs) return out;
+            for (const [k, t] of seen) {
+                if (at - t >= idleMs) {
+                    seen.delete(k);
+                    out.push({ cmd: 'leave', key: k });
+                }
+            }
+            return out;
+        },
+        size: () => seen.size,
+    };
+}
+
 // ---------------------------------------------------------
 // 執行期：連線、轉譯、投遞。由 bridge.html 在 DOM 就緒後呼叫，
 // 上面那些純函式不碰 DOM，所以測試可以單獨拿來驗
@@ -140,6 +222,7 @@ function startBridge() {
     const statusEl = document.getElementById('status');
     const helpEl = document.getElementById('help');
     const gate = makeBridgeGate(cfg.cooldown);
+    const presence = cfg.presence === 'on' ? makeBridgePresence(cfg) : null;
     const modeLabel = cfg.ws ? '已連線' : '輪詢中';
     let sent = 0;
 
@@ -159,15 +242,31 @@ function startBridge() {
         return;
     }
 
-    // 轉譯 + 投遞。回執由 bridge.html 的 message 監聽器接
-    const deliver = raw => {
-        const { sender, msg } = bridgeMessageToCommand(raw, cfg);
-        if (!msg) return;
-        if (!gate.allow(sender, Date.now())) return;
+    // 投遞一道指令。回執由 bridge.html 的 message 監聽器接
+    const post = msg => {
         frame.contentWindow.postMessage({ ns: BRIDGE_NS, ...msg }, '*');
         sent++;
-        setStatus('live', `${modeLabel} · 送出 ${sent} 道 · 最近：${msg.cmd}${msg.id ? ' ' + msg.id : ''}`);
+        setStatus('live', `${modeLabel} · 送出 ${sent} 道 · 最近：${msg.cmd}${msg.id ? ' ' + msg.id : ''}`
+            + (presence ? ` · 名單 ${presence.size()} 位` : ''));
     };
+    // 轉譯 + 投遞。到場名單開著時，認得出發訊者的每一則都算數——不必是指令
+    const deliver = raw => {
+        const { sender, name, msg } = bridgeMessageToCommand(raw, cfg);
+        const here = presence !== null && sender !== null;
+        if (!msg && !here) return;
+        const at = Date.now();
+        if (!gate.allow(sender, at)) return;
+        if (here) presence.touch(sender, name, at).forEach(post);
+        if (msg) post(msg);
+    };
+    // 太久沒出聲的離場。半分鐘掃一次就夠：門檻是以分鐘計的
+    if (presence && cfg.presenceIdle > 0) {
+        const sweep = () => {
+            presence.sweep(Date.now()).forEach(post);
+            setTimeout(sweep, 30000);
+        };
+        setTimeout(sweep, 30000);
+    }
 
     if (cfg.ws) {
         let backoff = BRIDGE_BACKOFF_MS;

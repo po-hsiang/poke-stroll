@@ -15,10 +15,14 @@ const STARTLE_MS = 600;
 const EXCLAIM_MS = 1500; // 驚嘆號框的停留時長（黑線出現時會提前換掉）
 
 class Pokemon {
-    constructor(id, container, sizeScale, laneIndex, groundLift = 0) {
+    constructor(id, container, sizeScale, laneIndex, groundLift = 0, who = null) {
         this.id = id;
         this.container = container;
         this.sizeScale = sizeScale;
+        // 「這一隻是誰的」：自訂名牌文字與代號（labels 參數或遙控 join 給的，沒有就是 null）。
+        // 同一個圖鑑編號可以有很多隻，之後要指名某一隻只有代號說得清楚
+        this.label = who?.label ?? null;
+        this.key = who?.key ?? null;
 
         // 狀態屬性
         // 出生點：把「允許活動範圍」(bounds) 分成 count 條跑道，

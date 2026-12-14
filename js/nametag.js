@@ -17,6 +17,20 @@
 // 靠深色藥丸底 + 淺色字維持辨識度（背景透明是這個 widget 的前提，
 // 名字疊在誰家的網頁上都得看得清楚，所以底色不能省）。
 
+// 自訂名牌文字最多幾個字（照「人看到的字」算，不是 UTF-16 單位——表情符號算一個）。
+// 名牌是一行，放任它長就會蓋住左右鄰居
+const NAMETAG_LABEL_MAX = 24;
+
+// 外面給的名牌文字 → 乾淨的一行。不是字串也不是數字、或清完是空的，就回 null（＝沒有自訂）。
+// 換行與控制字元一律當空白：這段文字來自網址或遙控指令，寫的人不一定是嵌入方自己。
+// 內容只會經 textContent 上畫面，所以這裡管的是「排版不被弄壞」，不是跳脫
+function cleanLabel(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+    const text = String(raw).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+    return text ? Array.from(text).slice(0, NAMETAG_LABEL_MAX).join('') : null;
+}
+
 // 圖鑑編號 → 顯示用的名字。查不到就退回「No.編號」，不開天窗
 // （對照表沒載到、或哪天圖鑑又多了幾隻的情況）
 function pokeName(id) {
@@ -39,12 +53,24 @@ function attachNametag(pokemon) {
     // 編號與名字各自一個 span：編號壓暗一階退到後面，視線先落在名字上
     const dex = document.createElement('span');
     dex.className = 'dex';
-    dex.textContent = `No.${pokemon.id}`;
     tag.appendChild(dex);
-    const label = document.createElement('span');
-    label.textContent = pokeName(pokemon.id);
-    tag.appendChild(label);
+    tag.appendChild(document.createElement('span'));
 
     pokemon.nametag = tag;
+    renderNametag(pokemon);
     pokemon.el.appendChild(tag);
+}
+
+// 名牌上寫什麼：有自訂文字（pokemon.label）就只寫它，沒有才是「No.編號 名字」。
+// 自訂文字是嵌入方特地給的（labels 參數、遙控 join 的 label），那塊牌子要回答的
+// 問題從「這是哪一種」變成「這是誰的」——兩個都寫，一行就太長了。
+// 獨立成一支是因為文字會在入隊之後才換：同一個 key 再 join 一次、帶了新的 label
+function renderNametag(pokemon) {
+    const tag = pokemon.nametag;
+    if (!tag) return;
+    const [dex, text] = tag.children;
+    const custom = pokemon.label ?? null;
+    dex.textContent = custom ? '' : `No.${pokemon.id}`;
+    dex.style.display = custom ? 'none' : ''; // 空的 span 還是會留下 3px 的右邊距
+    text.textContent = custom ?? pokeName(pokemon.id);
 }

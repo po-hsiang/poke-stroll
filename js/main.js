@@ -29,7 +29,8 @@ async function init() {
 
     // 實例化 Pokemon（index 同時當作出生跑道編號）
     ids.forEach((id, i) => {
-        pokemons.push(new Pokemon(id, app, scales[i], i, groundLift));
+        pokemons.push(new Pokemon(id, app, scales[i], i, groundLift,
+            { label: cleanLabel(CONFIG.labels?.[i]) }));
     });
 
     // 客串事件排程：機率 0 或名單檔沒載到（獨立檔案，可能被拿掉）就整個不啟動

@@ -205,7 +205,7 @@ for (const f of jsFiles) {
 // 把要測的東西掛到 globalThis：頂層 let/const/class 活在同一個
 // global lexical scope（與瀏覽器的傳統 <script> 一致），跨檔拿得到
 vm.runInContext(
-    'globalThis.__T = { Pokemon, buildBubbleFrame, getEmoteURI, EMOTE_ICONS, EMOTE_PALETTE, CONFIG, fallbackSizeScale, QUERY_PARAMS, initGround, buildGroundTexture, GROUND_THEMES, Cameo, scheduleFlyby, spawnFlyby, cameos, pokemons, remoteStamps, throwBerry, updateBerries, feedingBusy, removeBerry, BERRY_ART, BERRY_PALETTE, getBerries: () => berries, Snatcher, updateSnatch, getSnatch: () => activeSnatch, getPending: () => pendingSnatch, resolveTheme, initWeather, THEME_WEATHER, updateBerryShadow, sun, refreshSun, updateSun, setSunOvercast, sunShadowTransform, sunHours, parseTimeParam, BERRY_SHADOW_W, SUN_TICK_MS, applyQueryOverrides, groundSurface, attachReflection, reflectTransform, reflectStrength, SPRITE_FOOT_GAP, nightLevel, deepNightLevel, updateNight, buildNight, litCount, revealNight, getNightEl: () => nightEl, NIGHT_TICK_MS, NIGHT_GLOW_RISE, POKE_TYPE_NAMES, NOCTURNAL_TYPES, typePool, rangePool, sampleUnique, nightBias, pickRoster, pickOne, pokeName, attachNametag, sleepiness, circadianScale, idleChanceNow, idleTimeScale, moveScale, hopScale, idleJumpChanceNow, greetChanceNow, moodChanceNow, sleepEmoteChance, gameLoop, seasonForMonth, seasonNow, initSeason, buildSeason, updateSeason, getSeasonURI, SEASONS, SEASON_TICK_MS, getSeasonEl: () => seasonEl, rainTier, readRainTier, askLiveWeather, updateWeather, changeWeather, WEATHER_PENDING, WEATHER_POLL_MS, LIVE_WEATHER_URL, getWeatherEl: () => weatherEl, getWeatherNow: () => weatherNow, getSunOvercast: () => sunOvercast, seasonScene };',
+    'globalThis.__T = { Pokemon, buildBubbleFrame, getEmoteURI, EMOTE_ICONS, EMOTE_PALETTE, CONFIG, fallbackSizeScale, QUERY_PARAMS, initGround, buildGroundTexture, GROUND_THEMES, Cameo, scheduleFlyby, spawnFlyby, cameos, pokemons, remoteStamps, throwBerry, updateBerries, feedingBusy, removeBerry, BERRY_ART, BERRY_PALETTE, getBerries: () => berries, Snatcher, updateSnatch, getSnatch: () => activeSnatch, getPending: () => pendingSnatch, resolveTheme, initWeather, THEME_WEATHER, updateBerryShadow, sun, refreshSun, updateSun, setSunOvercast, sunShadowTransform, sunHours, parseTimeParam, BERRY_SHADOW_W, SUN_TICK_MS, applyQueryOverrides, groundSurface, attachReflection, reflectTransform, reflectStrength, SPRITE_FOOT_GAP, nightLevel, deepNightLevel, updateNight, buildNight, litCount, revealNight, getNightEl: () => nightEl, NIGHT_TICK_MS, NIGHT_GLOW_RISE, POKE_TYPE_NAMES, NOCTURNAL_TYPES, typePool, rangePool, sampleUnique, nightBias, pickRoster, pickOne, pickKeyed, pokeName, attachNametag, renderNametag, cleanLabel, sleepiness, circadianScale, idleChanceNow, idleTimeScale, moveScale, hopScale, idleJumpChanceNow, greetChanceNow, moodChanceNow, sleepEmoteChance, gameLoop, seasonForMonth, seasonNow, initSeason, buildSeason, updateSeason, getSeasonURI, SEASONS, SEASON_TICK_MS, getSeasonEl: () => seasonEl, rainTier, readRainTier, askLiveWeather, updateWeather, changeWeather, WEATHER_PENDING, WEATHER_POLL_MS, LIVE_WEATHER_URL, getWeatherEl: () => weatherEl, getWeatherNow: () => weatherNow, getSunOvercast: () => sunOvercast, seasonScene };',
     sandbox,
 );
 const T = sandbox.__T;
@@ -3043,7 +3043,7 @@ group('19. 色違星星特效定時重播');
         vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/bridge.js'), 'utf8'),
             bridgeBox, { filename: srcUrl('js/bridge.js') });
         vm.runInContext('globalThis.__B = { parseBridgeConfig, parseBridgeLine, bridgeCommand,'
-            + ' bridgeMessageToCommand, makeBridgeGate, BRIDGE_CMDS };', bridgeBox);
+            + ' bridgeMessageToCommand, makeBridgeGate, BRIDGE_CMDS, parseSenderLine, makeBridgePresence };', bridgeBox);
         const B = bridgeBox.__B;
         const cfg = B.parseBridgeConfig('');
         const cmd = (text, c = cfg) => JSON.stringify(B.parseBridgeLine(text, c));
@@ -3112,6 +3112,156 @@ group('19. 色違星星特效定時重播');
             gate.allow(null, 0) === true && gate.allow(null, 0) === true);
         check('cooldown = 0 → 整個關掉', B.makeBridgeGate(0).allow('svc-a', 0) === true
             && B.makeBridgeGate(0).allow('svc-a', 0) === true);
+
+        // ---- 行裡寫得出是誰發的 ----
+        const who = B.parseSenderLine(':xiaoming!id@host.example PRIVMSG #room :大家好 !feed 2');
+        check('認得「:名字!… PRIVMSG #房間 :內容」這種行',
+            who?.sender === 'xiaoming' && who?.name === null && who?.text === '大家好 !feed 2', JSON.stringify(who));
+        const shown = B.parseSenderLine('@badge=1;display-name=小\\s明;color=#fff :xiaoming!id@host PRIVMSG #room :嗨');
+        check('最前面的附註裡有 display-name → 當顯示用的名字（\\s 還原成空白）',
+            shown?.sender === 'xiaoming' && shown?.name === '小 明' && shown?.text === '嗨', JSON.stringify(shown));
+        check('display-name 是空的 → 沒有顯示名稱（之後退回 sender）',
+            B.parseSenderLine('@display-name=;x=1 :abc!a@b PRIVMSG #r :hi')?.name === null);
+        check('不是那個形狀的行 → null（報到回應、保活、隨便一句話）',
+            B.parseSenderLine(':server.example 001 guest :Welcome') === null
+            && B.parseSenderLine('PING :server.example') === null
+            && B.parseSenderLine('今天天氣真好') === null && B.parseSenderLine(null) === null);
+        // custom 的前綴是 #：整行去挑的話，房間名 #feed 就會被當成指令
+        const fromLine = asMsg(':xiaoming!id@host PRIVMSG #feed :今天沒有要下指令', custom);
+        check('這種行的 sender 會記下來；指令只從內容挑（房間名裡的字不算）',
+            fromLine.sender === 'xiaoming' && fromLine.msg === null);
+        check('內容裡有指令照樣挑得出來',
+            JSON.stringify(asMsg(':xiaoming!id@host PRIVMSG #room :!feed 2').msg) === '{"cmd":"feed","count":2}');
+        check('JSON 的 name 也認（顯示用的名字）',
+            asMsg({ sender: 'u1', name: ' 小明 ', text: '嗨' }).name === '小明'
+            && asMsg({ sender: 'u1', text: '嗨' }).name === null);
+
+        // ---- JSON 指令帶得了代號與名牌文字 ----
+        check('JSON 的 join 把 key / label 一起帶過去',
+            JSON.stringify(asMsg({ cmd: 'join', id: 25, key: 'u1', label: '小明' }).msg)
+            === '{"cmd":"join","id":25,"key":"u1","label":"小明"}');
+        check('poke / leave 帶 key，不帶 label；spawn 兩個都不帶',
+            JSON.stringify(asMsg({ cmd: 'leave', key: 'u1', label: 'x' }).msg) === '{"cmd":"leave","key":"u1"}'
+            && JSON.stringify(asMsg({ cmd: 'spawn', key: 'u1', label: 'x' }).msg) === '{"cmd":"spawn"}');
+        check('key / label 不是字串或數字 → 不帶',
+            JSON.stringify(asMsg({ cmd: 'join', key: {}, label: [] }).msg) === '{"cmd":"join"}');
+
+        // ---- allow=none ----
+        const locked = B.parseBridgeConfig('?allow=none');
+        check('allow=none → 一個指令詞都不收（文字與 JSON 都是）',
+            locked.allow.size === 0 && cmd('!feed', locked) === 'null' && asMsg('{"cmd":"feed"}', locked).msg === null);
+
+        // ---- 到場名單 ----
+        check('到場名單預設關著；人數上限 12、安靜 20 分鐘離場',
+            cfg.presence === 'off' && cfg.presenceMax === 12 && cfg.presenceIdle === 20 && cfg.presenceSkip.size === 0);
+        const pcfg = B.parseBridgeConfig('?presence=on&presenceMax=2&presenceIdle=10&presenceSkip=Host,%20helper-bot');
+        check('到場名單的四個參數都讀得到（不列入的名字不分大小寫）',
+            pcfg.presence === 'on' && pcfg.presenceMax === 2 && pcfg.presenceIdle === 10
+            && pcfg.presenceSkip.has('host') && pcfg.presenceSkip.has('helper-bot'));
+        const here = B.makeBridgePresence(pcfg);
+        const sentBy = (...a) => JSON.stringify(here.touch(...a));
+        check('第一則訊息 → join，key 是小寫的 sender、牌子寫顯示名稱',
+            sentBy('XiaoMing', '小明', 0) === '[{"cmd":"join","key":"xiaoming","label":"小明"}]');
+        check('沒有顯示名稱 → 牌子寫 sender 原本的樣子',
+            sentBy('AHua', null, 1000) === '[{"cmd":"join","key":"ahua","label":"AHua"}]');
+        check('同一個人再發一則 → 還是 join（widget 認得 key，只會跳一下）、名單不變多',
+            sentBy('xiaoming', '小明', 2000) === '[{"cmd":"join","key":"xiaoming","label":"小明"}]' && here.size() === 2);
+        check('不列入的名字與沒有 sender 的訊息 → 什麼都不送',
+            sentBy('HOST', '主人', 3000) === '[]' && sentBy(null, null, 3000) === '[]'
+            && sentBy('  ', null, 3000) === '[]' && here.size() === 2);
+        check('滿了 → 最久沒出聲的那一位先離場，再讓新來的入隊',
+            sentBy('newbie', null, 4000)
+            === '[{"cmd":"leave","key":"ahua"},{"cmd":"join","key":"newbie","label":"newbie"}]' && here.size() === 2);
+        check('還沒安靜到門檻 → 沒有人離場', JSON.stringify(here.sweep(9 * 60000)) === '[]');
+        check('安靜超過 presenceIdle 分鐘 → 離場（只有超過的那一位）',
+            JSON.stringify(here.sweep(2000 + 10 * 60000)) === '[{"cmd":"leave","key":"xiaoming"}]' && here.size() === 1);
+        const stay = B.makeBridgePresence(B.parseBridgeConfig('?presence=on&presenceIdle=0'));
+        stay.touch('a', null, 0);
+        check('presenceIdle=0 → 不因為安靜而離場', JSON.stringify(stay.sweep(1e12)) === '[]' && stay.size() === 1);
+
+        // ---- 執行期的接線：連線 → 轉譯 → 投遞（假的 DOM、假的連線、假的時鐘）----
+        // 上面驗的都是純函式；這裡驗它們有沒有真的被接起來，尤其是到場名單那一段
+        const boot = search => {
+            const world = {
+                posted: [], socks: [], timers: [], clock: 1000000,
+                frame: { src: '', contentWindow: { postMessage: m => world.posted.push(m) } },
+                status: { style: {}, dataset: {}, textContent: '' },
+                help: { hidden: true },
+            };
+            const box = {
+                console, URLSearchParams, Math, Number, JSON, String, Array, Object,
+                Date: { now: () => world.clock },
+                location: { search },
+                document: { getElementById: id => world[id] },
+                setTimeout: (fn, ms) => world.timers.push({ fn, ms }),
+                WebSocket: function (url) {
+                    this.url = url;
+                    this.sent = [];
+                    this.send = line => this.sent.push(line);
+                    this.close = () => {};
+                    world.socks.push(this);
+                },
+            };
+            vm.createContext(box);
+            vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/bridge.js'), 'utf8') + '\nstartBridge();',
+                box, { filename: srcUrl('js/bridge.js') });
+            return world;
+        };
+        const say = (world, data) => world.socks[0].onmessage({ data });
+        const sentCmds = world => JSON.stringify(world.posted);
+
+        const live = boot('?ws=wss://svc.example/stream&hello=HELLO%20one|HELLO%20two&presence=on&allow=none'
+            + '&presenceIdle=1&q=count%3D1%26labels%3D%E5%B0%8F%E6%98%8E');
+        check('widget 的參數原樣帶給 iframe', live.frame.src === './pokemon_footer_widget.html?count=1&labels=小明',
+            live.frame.src);
+        live.socks[0].onopen();
+        check('連上之後照順序送出 hello 的每一行',
+            JSON.stringify(live.socks[0].sent) === '["HELLO one","HELLO two"]');
+        say(live, 'PING :svc.example');
+        check('PING → 回 PONG，不當成訊息', live.socks[0].sent[2] === 'PONG :svc.example' && live.posted.length === 0);
+        say(live, '@display-name=小明;x=1 :xiaoming!id@host PRIVMSG #room :大家好\r\n:ahua!id@host PRIVMSG #room :嗨');
+        check('到場名單開著：不是指令的訊息也讓發訊者入隊（一次收到兩行就是兩位）',
+            sentCmds(live) === '[{"ns":"poke-stroll","cmd":"join","key":"xiaoming","label":"小明"},'
+            + '{"ns":"poke-stroll","cmd":"join","key":"ahua","label":"ahua"}]', sentCmds(live));
+        check('狀態列帶名單人數', /名單 2 位/.test(live.status.textContent), live.status.textContent);
+        say(live, ':xiaoming!id@host PRIVMSG #room :連發');
+        check('同一個人冷卻內連發 → 不重送', live.posted.length === 2);
+        live.clock += 5000;
+        say(live, ':xiaoming!id@host PRIVMSG #room :過了冷卻');
+        check('過了冷卻再發 → 再送一次 join（widget 那一端只會跳一下）',
+            live.posted.length === 3 && live.posted[2].key === 'xiaoming');
+        say(live, ':svc.example NOTICE * :系統公告，沒有發訊者');
+        check('認不出發訊者的行 → 不算到場', live.posted.length === 3);
+        // 安靜太久：掃的那支計時器自己會再排下一輪
+        const sweeps = live.timers.filter(t => t.ms === 30000);
+        live.clock += 58000; // ahua 安靜了 63 秒，xiaoming 58 秒（門檻 1 分鐘）
+        sweeps[0].fn();
+        check('安靜超過門檻的離場，還沒到的留著',
+            live.posted.length === 4 && JSON.stringify(live.posted[3]) === '{"ns":"poke-stroll","cmd":"leave","key":"ahua"}'
+            && live.timers.filter(t => t.ms === 30000).length === 2, sentCmds(live));
+
+        const both = boot('?ws=wss://svc.example/stream&presence=on');
+        say(both, ':xiaoming!id@host PRIVMSG #room :!feed 2');
+        check('指令與到場可以同時算：先入隊，再照做',
+            both.posted.map(m => m.cmd).join(',') === 'join,feed' && both.posted[1].count === 2);
+
+        const plain = boot('?ws=wss://svc.example/stream');
+        say(plain, ':xiaoming!id@host PRIVMSG #room :大家好');
+        check('到場名單沒開（預設）：不是指令的訊息什麼都不送，也不排掃名單的計時器',
+            plain.posted.length === 0 && plain.timers.length === 0);
+        say(plain, ':xiaoming!id@host PRIVMSG #room :!poke');
+        check('沒開到場名單時，指令照舊', sentCmds(plain) === '[{"ns":"poke-stroll","cmd":"poke"}]');
+        plain.socks[0].onclose();
+        check('斷線 → 排一次重連，狀態列講得出來',
+            plain.timers.length === 1 && /已斷線/.test(plain.status.textContent));
+
+        const idle = boot('?presence=on');
+        check('沒設定來源 → 顯示用法、不連線', idle.help.hidden === false && idle.socks.length === 0);
+        const quiet = boot('?ws=wss://svc.example/stream&status=off&presence=on&presenceIdle=0');
+        say(quiet, ':xiaoming!id@host PRIVMSG #room :嗨');
+        check('status=off → 狀態列收起來，功能照常；presenceIdle=0 不排掃名單的計時器',
+            quiet.status.style.display === 'none' && quiet.status.textContent === ''
+            && quiet.posted.length === 1 && quiet.timers.length === 0);
 
         // ---- 橋接頁本身 ----
         const bridgeHtml = fs.readFileSync(path.join(ROOT, 'bridge.html'), 'utf8');
@@ -4361,6 +4511,176 @@ group('19. 色違星星特效定時重播');
         CONFIG.weather = savedWeather;
         CONFIG.weatherChance = savedWC;
         CONFIG.weatherDensity = savedWD;
+    }
+
+    // =====================================================
+    // 圖鑑編號指不出「哪一隻」。要讓場上的某一隻屬於某個人，需要兩樣東西：
+    // 牌子上寫他的名字（label），以及之後指得到牠的代號（key）
+    group('48. 誰的那一隻（自訂名牌文字與代號）');
+    {
+        const savedMode = CONFIG.nametag;
+        const savedTeam = CONFIG.team;
+        const savedSearch = sandbox.location.search;
+        // 屬性表與名字表用開頭那一份假的（前面的組別會換成別的再換回來，這裡不賭順序）
+        const savedTables = [sandbox.window.POKE_TYPES, sandbox.window.POKE_SUBTYPES, sandbox.window.POKE_NAMES];
+        sandbox.window.POKE_TYPES = { 25: 'electric', 143: 'normal' };
+        sandbox.window.POKE_SUBTYPES = undefined;
+        sandbox.window.POKE_NAMES = { 25: '皮卡丘', 143: '卡比獸' };
+        CONFIG.nametag = 'on';
+        CONFIG.team = null;
+        const flush = () => new Promise(r => setImmediate(r));
+        const tagText = p => p.nametag.children.map(c => c.textContent).join('|');
+        const byKey = key => T.pokemons.filter(p => p.key === key);
+
+        // ---- 名牌文字的清理 ----
+        check('前後空白去掉、換行與控制字元當空白、連續空白收成一個',
+            T.cleanLabel('  小\n明\t\t好 ') === '小 明 好', JSON.stringify(T.cleanLabel('  小\n明\t\t好 ')));
+        check('數字也收', T.cleanLabel(42) === '42');
+        check('空的、只有空白、不是字串或數字 → null（＝沒有自訂）',
+            [ '', '   ', null, undefined, {}, [] ].every(v => T.cleanLabel(v) === null));
+        check('最多 24 個字，表情符號算一個字（不會切成半個）',
+            T.cleanLabel('🐱'.repeat(30)) === '🐱'.repeat(24));
+
+        // ---- 名牌：有自訂文字就只寫它 ----
+        const mine = new T.Pokemon(25, appEl, 1, 0, 0, { label: '小明', key: 'u1' });
+        check('有自訂文字 → 名牌只寫那段文字，編號那一格收起來',
+            tagText(mine) === '|小明' && mine.nametag.children[0].style.display === 'none', tagText(mine));
+        check('沒給的照舊是「No.編號 名字」', tagText(newPokemon(25)) === 'No.25|皮卡丘');
+        mine.label = null;
+        T.renderNametag(mine);
+        check('文字拿掉 → 變回編號與名字，編號那一格放回來',
+            tagText(mine) === 'No.25|皮卡丘' && mine.nametag.children[0].style.display === '');
+        CONFIG.nametag = 'off';
+        const bare = new T.Pokemon(25, appEl, 1, 0, 0, { label: '小明' });
+        T.renderNametag(bare); // 沒有牌子可寫也不能炸
+        check("nametag='off'：有文字也不產生名牌（關掉就是關掉），資料照留",
+            bare.nametag === null && bare.label === '小明');
+        CONFIG.nametag = 'on';
+
+        // ---- labels 參數：開場成員照順序掛 ----
+        const overrides = search => {
+            sandbox.location.search = search;
+            const cfg = JSON.parse(JSON.stringify(CONFIG));
+            T.applyQueryOverrides(cfg);
+            return cfg;
+        };
+        check('labels 照順序對，空著的位置是 null（那一隻不改）',
+            JSON.stringify(overrides('?labels=' + encodeURIComponent('小明,,阿華')).labels) === '["小明",null,"阿華"]');
+        check('labels 全是空的 → 當作沒帶', overrides('?labels=,%20,').labels === null);
+        check('沒帶 labels 就不動設定', overrides('?count=2').labels === CONFIG.labels);
+        sandbox.location.search = savedSearch;
+
+        // ---- 照代號挑：同一個 key 永遠同一隻 ----
+        const picked = T.pickKeyed('xiaoming', 1, 649);
+        check('同一個 key 每次都對到同一個編號',
+            [1, 2, 3].every(() => T.pickKeyed('xiaoming', 1, 649) === picked)
+            && Number.isInteger(picked) && picked >= 1 && picked <= 649, String(picked));
+        const spread = new Set(Array.from({ length: 200 }, (_, i) => T.pickKeyed(`user${i}`, 1, 649)));
+        check('不同的 key 散得開（200 個 key 至少對到 150 種）', spread.size >= 150, String(spread.size));
+        check('落在指定的編號範圍內',
+            Array.from({ length: 200 }, (_, i) => T.pickKeyed(`k${i}`, 100, 110)).every(id => id >= 100 && id <= 110));
+        CONFIG.team = ['electric'];
+        check('吃 team：只從那些屬性裡挑（假表上電系只有皮卡丘）', T.pickKeyed('xiaoming', 1, 649) === 25);
+        CONFIG.team = ['dragon'];
+        check('team 在範圍內一隻都沒有 → 退回整段範圍，不會挑不出來',
+            Number.isInteger(T.pickKeyed('xiaoming', 1, 649)));
+        CONFIG.team = null;
+
+        // ---- 遙控 join：帶 label 與 key ----
+        T.pokemons.length = 0;
+        const host = newPokemon(143);
+        T.pokemons.push(host);
+        T.remoteStamps.length = 0;
+        replies.length = 0;
+
+        send({ ns: 'poke-stroll', cmd: 'join', key: ' xiaoming ', label: ' 小明 ' });
+        const first = lastReply();
+        check('join 帶 key → 回執帶 key（前後空白已去掉）與挑到的編號',
+            first?.ok === true && first?.key === 'xiaoming' && first?.id === T.pickKeyed('xiaoming', CONFIG.minId, CONFIG.maxId)
+            && first?.existing === undefined, JSON.stringify(first));
+        // 查體型是非同步的：這段空檔同一個 key 再來一次，不能生出兩隻
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming', label: '小明' });
+        check('還在入隊途中又來一次 → existing，編號相同',
+            lastReply()?.existing === true && lastReply()?.id === first.id);
+        await flush();
+        check('兩道 join 只多一隻', T.pokemons.length === 2 && byKey('xiaoming').length === 1,
+            `共 ${T.pokemons.length} 隻`);
+        const xm = byKey('xiaoming')[0];
+        check('那一隻掛的是自訂文字', xm.label === '小明' && tagText(xm) === '|小明', tagText(xm));
+
+        xm.jumpV = 0;
+        host.jumpV = 0;
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming', label: '小明今天很開心' });
+        check('已經在隊上又 join → 不多一隻，那一隻跳一下（別人不動）',
+            lastReply()?.existing === true && T.pokemons.length === 2 && xm.jumpV > 0 && host.jumpV === 0);
+        check('帶了新的 label → 牌子跟著換', tagText(xm) === '|小明今天很開心', tagText(xm));
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming' });
+        check('再 join 沒帶 label → 牌子不動', tagText(xm) === '|小明今天很開心');
+
+        // 隊伍滿了：已經在隊上的照樣有回應，新來的才被擋
+        const filler = newPokemon(25);
+        while (T.pokemons.length < T.QUERY_PARAMS.count.max) T.pokemons.push(filler);
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming' });
+        check('隊伍滿了，已經在的那一隻照樣回應', lastReply()?.ok === true && lastReply()?.existing === true);
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'latecomer' });
+        check('隊伍滿了，新的 key 一樣被擋（party is full）',
+            lastReply()?.ok === false && lastReply()?.reason === 'party is full');
+        T.pokemons.length = 2;
+
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'pikafan', id: 25, label: '<b>阿華</b>' });
+        await flush();
+        const fan = byKey('pikafan')[0];
+        check('key 與 id 可以一起帶：id 指定是誰，key 指定是誰的',
+            fan?.id === 25 && lastReply()?.id === 25 && lastReply()?.key === 'pikafan');
+        check('文字原樣當文字（走 textContent，標籤不會被當成 HTML）', tagText(fan) === '|<b>阿華</b>');
+        send({ ns: 'poke-stroll', cmd: 'join', key: {}, label: ['x'] });
+        await flush();
+        check('key / label 型別不對 → 當作沒帶，照一般的 join 走',
+            lastReply()?.ok === true && lastReply()?.key === undefined
+            && T.pokemons[T.pokemons.length - 1].key === null && T.pokemons[T.pokemons.length - 1].label === null);
+        T.pokemons.length = 3; // 那隻沒名沒姓的退場
+
+        // ---- poke / leave / roster 用 key 指名 ----
+        T.remoteStamps.length = 0;
+        [host, xm, fan].forEach(p => { p.jumpV = 0; });
+        send({ ns: 'poke-stroll', cmd: 'poke', key: 'pikafan' });
+        check('poke 帶 key → 只有那一隻跳',
+            lastReply()?.count === 1 && fan.jumpV > 0 && xm.jumpV === 0 && host.jumpV === 0);
+        send({ ns: 'poke-stroll', cmd: 'poke', key: 'nobody' });
+        check('poke 的 key 不在場上 → count 0（不會退回戳全員）',
+            lastReply()?.ok === true && lastReply()?.count === 0 && host.jumpV === 0);
+
+        send({ ns: 'poke-stroll', cmd: 'roster' });
+        check('roster：有名牌文字或代號的那幾隻多帶 label / key，沒有的維持原本四欄',
+            JSON.stringify(lastReply()?.roster.map(r => Object.keys(r).join(','))) === JSON.stringify(
+                ['id,name,shiny,size', 'id,name,shiny,size,label,key', 'id,name,shiny,size,label,key'])
+            && lastReply()?.roster[1].key === 'xiaoming' && lastReply()?.roster[1].label === '小明今天很開心',
+            JSON.stringify(lastReply()?.roster));
+
+        send({ ns: 'poke-stroll', cmd: 'leave', key: 'nobody' });
+        check('leave 的 key 不在場上 → key not found（不會退回隨機送走一隻）',
+            lastReply()?.ok === false && lastReply()?.reason === 'key not found' && T.pokemons.length === 3);
+        send({ ns: 'poke-stroll', cmd: 'leave', key: 'xiaoming' });
+        check('leave 帶 key → 送走那一隻，回執帶 key 與編號',
+            lastReply()?.ok === true && lastReply()?.key === 'xiaoming' && lastReply()?.id === xm.id
+            && byKey('xiaoming').length === 0 && T.pokemons.length === 2 && xm.el.removed === true);
+
+        // 入隊途中被取消：查完體型也不該再把牠生出來
+        T.remoteStamps.length = 0;
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'changed-mind' });
+        send({ ns: 'poke-stroll', cmd: 'leave', key: 'changed-mind' });
+        check('入隊途中 leave → 當場取消', lastReply()?.ok === true && lastReply()?.key === 'changed-mind');
+        await flush();
+        check('取消的那一隻沒有出現', byKey('changed-mind').length === 0 && T.pokemons.length === 2);
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'changed-mind' });
+        await flush();
+        check('之後同一個 key 還是進得來', byKey('changed-mind').length === 1);
+
+        T.pokemons.length = 0;
+        T.remoteStamps.length = 0;
+        CONFIG.nametag = savedMode;
+        CONFIG.team = savedTeam;
+        [sandbox.window.POKE_TYPES, sandbox.window.POKE_SUBTYPES, sandbox.window.POKE_NAMES] = savedTables;
     }
 
     console.log(`\n${'='.repeat(46)}\n通過 ${pass} 項，失敗 ${fail} 項\n${'='.repeat(46)}`);

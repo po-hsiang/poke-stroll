@@ -17,8 +17,8 @@ function check(cond, msg) {
     }
 }
 
-// 1) widget 的 QUERY_PARAMS 白名單，外加兩個白名單外手動處理的特例：
-//    ids 與 team——兩個都收「逗號清單」，而白名單的型別只驗單一個值，
+// 1) widget 的 QUERY_PARAMS 白名單，外加三個白名單外手動處理的特例：
+//    ids、team 與 labels——三個都收「逗號清單」，而白名單的型別只驗單一個值，
 //    所以它們在 applyQueryOverrides 裡各自手工解析。
 // 白名單住在 js/params.js（0.38.0 起主程式拆進 js/，一檔一職責）
 const widget = read('js/params.js');
@@ -29,7 +29,9 @@ const widgetKeys = new Set(
 );
 widgetKeys.add('ids');
 widgetKeys.add('team');
-check(widgetKeys.size > 20, `widget 白名單解析出 ${widgetKeys.size} 個參數（含 ids、team）`);
+widgetKeys.add('labels');
+check(/qs\.get\('labels'\)/.test(widget), 'labels 真的有人讀（手動處理的特例不在白名單裡，改名會漏）');
+check(widgetKeys.size > 20, `widget 白名單解析出 ${widgetKeys.size} 個參數（含 ids、team、labels）`);
 
 // 2) PARAMS.md「參數總表」章節的每一列。
 // 只認這一章：文件後面還有別的表格（postMessage 的指令表、回執欄位表），

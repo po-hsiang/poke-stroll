@@ -126,3 +126,18 @@ function pickRoster(count, min, max) {
 function pickOne(min, max) {
     return pickRoster(1, min, max)[0] ?? randomInt(min, max);
 }
+
+// 照代號挑一隻：同一個 key 永遠對到同一個編號（遙控 join 帶了 key、沒帶 id 時）。
+// 「這一隻是誰的」要認得出來——每次來都換一隻，那只是一隻掛著名字的陌生寶可夢。
+// 吃 team（明講的意圖）；不吃夜行偏好：那一層是擲骰，而這裡要的就是不擲骰。
+// 名單跟著 minId / maxId / team 走，所以改了這三個參數，同一個 key 對到的也會換
+function pickKeyed(key, min, max) {
+    // FNV-1a：夠散、沒有依賴、幾行寫完；這裡不需要密碼學等級的雜湊
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) {
+        hash = Math.imul(hash ^ key.charCodeAt(i), 0x01000193) >>> 0;
+    }
+    const team = teamTypes();
+    const themed = team ? typePool(team, min, max) : [];
+    return themed.length ? themed[hash % themed.length] : min + (hash % (max - min + 1));
+}

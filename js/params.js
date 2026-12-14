@@ -150,6 +150,15 @@ function applyQueryOverrides(config) {
         }
     }
 
+    // labels=小明,,阿華：開場成員的名牌文字，照順序對（第一個給第一隻）。
+    // 空著的位置就是不改（那一隻維持「No.編號 名字」）。跟 ids 一樣是清單，手動處理；
+    // 多出來的沒有對象就用不到，後來才入隊的要掛名字走遙控 join 的 label
+    const labels = qs.get('labels');
+    if (labels !== null) {
+        const list = labels.split(',').slice(0, 50).map(cleanLabel);
+        config.labels = list.some(Boolean) ? list : null;
+    }
+
     // team=fire（或 team=ghost,dark）：只抽這些屬性的寶可夢。
     // 白名單外的特例，跟 ids 一樣手動處理——因為它收的是「清單」，
     // 而 enum 只驗單一個值。打錯的屬性名逐一剔除，全部都打錯就當作沒帶

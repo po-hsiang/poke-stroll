@@ -9,6 +9,17 @@
 const REMOTE_NS = 'poke-stroll';
 const remoteStamps = []; // 最近一秒內已處理的指令時戳（節流滑動窗）
 
+// 代號（key）：串接方替某一隻取的識別字，之後 poke / leave 用它指名。
+// 圖鑑編號指不出「哪一隻」（五隻伊布都是 133），代號才說得清楚是誰的那一隻。
+// 字串與數字都收，去掉前後空白、最多 64 個字；空的就當沒帶
+function remoteKey(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+    return String(raw).trim().slice(0, 64) || null;
+}
+// 已經答應入隊、還在查體型的那幾隻（key → 圖鑑編號）。查體型是非同步的，
+// 這段空檔同一個 key 再來一次，不記著就會生出兩隻
+const remoteJoining = new Map();
+
 const REMOTE_COMMANDS = {
     // 客串一隻：帶 id 指定誰路過（不限飛行系，遙控的卡比獸也能飛），
     // 不帶 id 就照常抽池（含傳說機率那一層）
@@ -36,10 +47,11 @@ const REMOTE_COMMANDS = {
         spawnFlyby();
         return { ok: true };
     },
-    // 開心跳一下 + 冒愛心：帶 id 只戳該圖鑑編號的成員，不帶就全員
+    // 開心跳一下 + 冒愛心：帶 key 只戳那一隻，帶 id 只戳該圖鑑編號的成員，都不帶就全員
     poke(msg) {
-        const targets = (msg.id !== undefined
-            ? pokemons.filter(p => p.id === Math.round(Number(msg.id)))
+        const key = remoteKey(msg.key);
+        const targets = (key ? pokemons.filter(p => p.key === key)
+            : msg.id !== undefined ? pokemons.filter(p => p.id === Math.round(Number(msg.id)))
             : pokemons
         ).filter(p => p.state !== 'HELD'); // 抓在手上的戳不動，回執也不算牠
         targets.forEach(p => p.poke());
@@ -55,8 +67,30 @@ const REMOTE_COMMANDS = {
     // 加入一隻「常駐」成員（會留下來散步，不是路過的客串）：
     // 帶 id 指定誰入隊，不帶就照 minId/maxId 抽（一樣吃 team 與夜行偏好，
     // 見 js/roster.js——半夜補進來的那一隻也該是夜行系）。
-    // 上限跟 count 參數同一個天花板，指令灌不爆隊伍
+    // 上限跟 count 參數同一個天花板，指令灌不爆隊伍。
+    // 另外兩個選填欄位讓「這一隻是誰的」成立：
+    //   label  名牌改寫這段文字（不寫「No.編號 名字」）
+    //   key    這一隻的代號。同一個 key 只會有一隻——已經在隊上就不再加，
+    //          那一隻開心跳一下當作回應（回執帶 existing: true）。
+    //          所以串接方不必自己記「誰來過了」，每次都送同一道 join 就好
     join(msg) {
+        const key = remoteKey(msg.key);
+        const label = cleanLabel(msg.label);
+        if (key) {
+            const mate = pokemons.find(p => p.key === key);
+            if (mate) {
+                // 帶了新的 label 就順手換牌子（改了顯示名稱的人不必先離場再回來）
+                if (label && label !== mate.label) {
+                    mate.label = label;
+                    renderNametag(mate);
+                }
+                mate.poke(); // 正被抓在手上的戳不動（poke 自己會擋）
+                return { ok: true, id: mate.id, key, existing: true };
+            }
+            if (remoteJoining.has(key)) {
+                return { ok: true, id: remoteJoining.get(key), key, existing: true };
+            }
+        }
         if (pokemons.length >= (QUERY_PARAMS.count?.max ?? 50)) {
             return { ok: false, reason: 'party is full' };
         }
@@ -67,21 +101,39 @@ const REMOTE_COMMANDS = {
                 return { ok: false, reason: 'id must be 1~1025' };
             }
         } else {
-            id = pickOne(CONFIG.minId, CONFIG.maxId);
+            // 有代號就照代號挑（同一個 key 每次都是同一隻），沒有才抽
+            id = key ? pickKeyed(key, CONFIG.minId, CONFIG.maxId)
+                : pickOne(CONFIG.minId, CONFIG.maxId);
         }
-        // 出生跑道隨機挑一條，跟開頁時的排隊邏輯同一套座標系
-        getSizeScale(id).then(scale => pokemons.push(new Pokemon(
-            id, app, scale, randomInt(0, Math.max(0, CONFIG.count - 1)), groundLevel)));
-        return { ok: true, id };
+        if (key) remoteJoining.set(key, id);
+        getSizeScale(id).then(scale => {
+            // 查體型的這段空檔被 leave 取消了：別把已經送走的那一隻又生出來
+            if (key && !remoteJoining.delete(key)) return;
+            // 出生跑道隨機挑一條，跟開頁時的排隊邏輯同一套座標系
+            pokemons.push(new Pokemon(
+                id, app, scale, randomInt(0, Math.max(0, CONFIG.count - 1)), groundLevel,
+                { label, key }));
+        });
+        return key ? { ok: true, id, key } : { ok: true, id };
     },
-    // 送走一隻常駐成員：帶 id 指定送誰（同編號多隻就送最晚入隊的），
-    // 不帶就隨機挑。最後一隻不送——空蕩蕩的頁尾看起來像壞掉
+    // 送走一隻常駐成員：帶 key 送那一隻，帶 id 指定圖鑑編號（同編號多隻就送最晚入隊的），
+    // 都不帶就隨機挑。最後一隻不送——空蕩蕩的頁尾看起來像壞掉
     leave(msg) {
+        const key = remoteKey(msg.key);
+        // 還在查體型、沒真的站上來的那一隻：取消入隊就是送走
+        if (key && remoteJoining.has(key)) {
+            const id = remoteJoining.get(key);
+            remoteJoining.delete(key);
+            return { ok: true, id, key };
+        }
         if (pokemons.length <= 1) {
             return { ok: false, reason: 'last one standing' };
         }
         let idx;
-        if (msg.id !== undefined) {
+        if (key) {
+            idx = pokemons.findIndex(p => p.key === key);
+            if (idx < 0) return { ok: false, reason: 'key not found' };
+        } else if (msg.id !== undefined) {
             idx = pokemons.map(p => p.id).lastIndexOf(Math.round(Number(msg.id)));
             if (idx < 0) return { ok: false, reason: 'id not found' };
         } else {
@@ -93,7 +145,7 @@ const REMOTE_COMMANDS = {
         victim.breakGreet(); // 寒暄到一半被送走：放對方自由
         releaseDrag(victim);  // 正被抓在手上就先鬆手，游標別拖著除名的元素
         victim.el.remove();
-        return { ok: true, id: victim.id };
+        return key ? { ok: true, id: victim.id, key } : { ok: true, id: victim.id };
     },
     // 天降果實：隨機位置掉 count 顆（不帶就隨機顆數）。
     // 「一隻只追一顆」的配對制天然就是上限——最多掉「有空的成員數」顆
@@ -125,13 +177,17 @@ const REMOTE_COMMANDS = {
     // 盤點常駐陣容（查詢用，不動畫面）：每隻的圖鑑編號、繁中名、是否色違、
     // 體型倍率（0.6 小 / 0.8 中 / 1 大）。外部程式要做陣容面板、
     // 投票名單之類的整合，資料從這裡拿——名字一併給，串接方不必自己再備一張對照表
-    // （nametag: 'off' 也照給：關的是畫面上那塊牌子，不是資料）
+    // （nametag: 'off' 也照給：關的是畫面上那塊牌子，不是資料）。
+    // 有自訂名牌文字或代號的那幾隻多帶 label / key 兩欄——沒有的不給，
+    // 不認得這兩欄的舊串接方看到的還是原本那四欄
     roster() {
         return {
             ok: true,
             count: pokemons.length,
             roster: pokemons.map(p => ({
                 id: p.id, name: pokeName(p.id), shiny: p.isShiny, size: p.sizeScale,
+                ...(p.label ? { label: p.label } : {}),
+                ...(p.key ? { key: p.key } : {}),
             })),
         };
     },
