@@ -1,11 +1,7 @@
 services:
   poke_stroll:
     env_file:
-      - path: .env
-      # 機密（即時天氣的 CWA_API_KEY）另放一支不進版控的檔案，主機上手動建立（見 DEPLOY.md）。
-      # 沒有這支照樣啟動：nginx 對 /api/weather 回 503，widget 退回擲骰——天氣不該拖垮整站
-      - path: .env.secret
-        required: false
+      - .env
     image: ${IMAGE}
     # 本機 docker compose build / push 用：tag 直接取上面的 IMAGE（跟著 .env 的 VERSION 走），
     # 不用手打版號。主機照舊先 docker pull 再 up -d——image 已經在本機就不會重新建置
