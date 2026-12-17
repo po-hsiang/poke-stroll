@@ -26,6 +26,9 @@ const BRIDGE_NS = 'poke-stroll';
 // 來源掛掉一整晚也不會變成每秒重連的攻城槌
 const BRIDGE_BACKOFF_MS = 1000;
 const BRIDGE_BACKOFF_MAX = 30000;
+// 到場名單裡同一個人兩道 join 至少隔這麼久：約一次小跳的時間，
+// 比這更密的第二則，畫面上本來就還是同一跳（見 makeBridgePresence）
+const PRESENCE_MIN_GAP_MS = 300;
 
 // 網址參數 → 橋接設定。看不懂的值一律退回預設，開著就是能用
 function parseBridgeConfig(search) {
@@ -169,39 +172,51 @@ function makeBridgeGate(cooldownMs) {
     };
 }
 
-// 到場名單：誰發過訊息，誰就有一隻掛著自己名字的常駐成員；再發一則，他那一隻跳一下。
-// 這裡只記「誰、最後一次是什麼時候」並決定要送哪幾道指令，不碰 DOM 也不碰連線。
+// 到場名單：誰發過訊息，誰就有一隻掛著自己名字的常駐成員；再發一則，他那一隻
+// 跳一下、冒一個隨機的心情。這裡只記「誰、最後一次是什麼時候」並決定要送哪幾道指令，
+// 不碰 DOM 也不碰連線。
 //
 // 每一則都送 join，而不是「第一次 join、之後 poke」：widget 那一端認得 key，已經在的
 // 那一隻只會跳一下、不會多一隻。這樣 widget 重新載入、兩邊的名單對不上時，
-// 下一則訊息自己就補回來了——這一層不必去聽回執、也不必猜對面現在有誰
+// 下一則訊息自己就補回來了——這一層不必去聽回執、也不必猜對面現在有誰。
+//
+// 不吃 cooldown：那是指令的額度，而講一句話就該看得到一下反應。只有同一個人
+// PRESENCE_MIN_GAP_MS 內的第二則不送，免得單一來源洗光 widget 那份全場共用的額度
 function makeBridgePresence(cfg) {
-    const seen = new Map(); // key → 最後一次發訊息的時刻
+    const seen = new Map(); // key → { at: 最後一次發訊息, sent: 最後一次送出 join }
     const idleMs = cfg.presenceIdle * 60000;
     return {
         // 一則訊息 → 要送的指令（0 ~ 2 道）
         touch(sender, name, at) {
             const key = String(sender ?? '').trim().toLowerCase();
             if (!key || cfg.presenceSkip.has(key)) return [];
+            const label = name || String(sender).trim();
+            const mine = seen.get(key);
+            if (mine) {
+                mine.at = at; // 安靜多久、誰最久沒出聲，都從最後一則算——沒送出的也算講過話
+                if (at - mine.sent < PRESENCE_MIN_GAP_MS) return [];
+                mine.sent = at;
+                return [{ cmd: 'join', key, label }];
+            }
             const out = [];
-            if (!seen.has(key) && seen.size >= cfg.presenceMax) {
+            if (seen.size >= cfg.presenceMax) {
                 // 滿了：請最久沒出聲的那一位先離場。名額用完就不理新來的話，
                 // 剛開口的人看不到自己那一隻——這個功能對後到的人就等於不存在
                 let oldest = null;
-                for (const [k, t] of seen) if (oldest === null || t < seen.get(oldest)) oldest = k;
+                for (const [k, v] of seen) if (oldest === null || v.at < seen.get(oldest).at) oldest = k;
                 seen.delete(oldest);
                 out.push({ cmd: 'leave', key: oldest });
             }
-            seen.set(key, at);
-            out.push({ cmd: 'join', key, label: name || String(sender).trim() });
+            seen.set(key, { at, sent: at });
+            out.push({ cmd: 'join', key, label });
             return out;
         },
         // 太久沒出聲的離場（presenceIdle 分鐘；0 = 不清）。回傳要送的 leave
         sweep(at) {
             const out = [];
             if (!idleMs) return out;
-            for (const [k, t] of seen) {
-                if (at - t >= idleMs) {
+            for (const [k, v] of seen) {
+                if (at - v.at >= idleMs) {
                     seen.delete(k);
                     out.push({ cmd: 'leave', key: k });
                 }
@@ -249,15 +264,13 @@ function startBridge() {
         setStatus('live', `${modeLabel} · 送出 ${sent} 道 · 最近：${msg.cmd}${msg.id ? ' ' + msg.id : ''}`
             + (presence ? ` · 名單 ${presence.size()} 位` : ''));
     };
-    // 轉譯 + 投遞。到場名單開著時，認得出發訊者的每一則都算數——不必是指令
+    // 轉譯 + 投遞。到場名單開著時，認得出發訊者的每一則都算數——不必是指令。
+    // cooldown 只擋指令：到場名單自己管太密的那幾則（見 makeBridgePresence）
     const deliver = raw => {
         const { sender, name, msg } = bridgeMessageToCommand(raw, cfg);
-        const here = presence !== null && sender !== null;
-        if (!msg && !here) return;
         const at = Date.now();
-        if (!gate.allow(sender, at)) return;
-        if (here) presence.touch(sender, name, at).forEach(post);
-        if (msg) post(msg);
+        if (presence !== null && sender !== null) presence.touch(sender, name, at).forEach(post);
+        if (msg && gate.allow(sender, at)) post(msg);
     };
     // 太久沒出聲的離場。半分鐘掃一次就夠：門檻是以分鐘計的
     if (presence && cfg.presenceIdle > 0) {

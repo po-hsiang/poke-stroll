@@ -13,6 +13,10 @@ const STRUGGLE_TILT = 10;
 // （追果實／換黑線）。定格蓋住起跳到落地的時間，跳完還留半拍餘韻
 const STARTLE_MS = 600;
 const EXCLAIM_MS = 1500; // 驚嘆號框的停留時長（黑線出現時會提前換掉）
+// 被點名（遙控 join 帶到已經在場的 key）時冒的心情。Zzz 與金色閃光不在裡面：
+// 剛跳起來就打瞌睡很怪，閃光是色違登場的專屬署名
+const REACT_EMOTES = ['heart', 'note', 'exclaim', 'question', 'scribble', 'poop'];
+const REACT_EMOTE_MS = 2000;
 
 class Pokemon {
     constructor(id, container, sizeScale, laneIndex, groundLift = 0, who = null) {
@@ -393,6 +397,17 @@ class Pokemon {
         if (this.state === 'HELD') return; // 正在手上掙扎，戳不動
         this.jump();
         this.showEmote('heart', 1600);
+    }
+
+    // 被點名（遙控 join 帶到已經在場的那個 key——通常是那個人又發了一則訊息）：
+    // 跳一下 + 冒一個隨機的心情，而且不跟上一次一樣。跟 poke 的固定愛心分開，
+    // 同一個人連講幾句，每一句都看得出牠有反應。半空中再來一次就重新起跳
+    react() {
+        if (this.state === 'HELD') return;
+        this.jump();
+        const choices = REACT_EMOTES.filter(name => name !== this.reactEmote);
+        this.reactEmote = choices[randomInt(0, choices.length - 1)];
+        this.showEmote(this.reactEmote, REACT_EMOTE_MS);
     }
 
     // 被抓起來。整隻等於暫時離場：寒暄放對方自由、對話框收起來。

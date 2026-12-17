@@ -692,7 +692,7 @@
                     <tr>
                         <td class="name">join</td>
                         <td class="range">id(選填, 1 ~ 1025)<br>label(選填, 文字)<br>key(選填, 文字)</td>
-                        <td class="desc">加入一隻<b>常駐</b>成員(會留下來散步, 不是路過的客串)。帶 <code>id</code> 指定誰入隊, 不帶就照 <code>minId</code> / <code>maxId</code> 隨機抽; 回執的 <code>id</code> 告訴你誰來了。隊伍上限與 <code>count</code> 參數同一個天花板(50), 滿了回 <code>party is full</code>。帶 <code>label</code> 名牌改寫那段文字(最多 24 個字, 一律當純文字); 帶 <code>key</code> 給這一隻一個代號——<b>同一個 key 只會有一隻</b>, 已經在隊上就不再加、那一隻跳一下當作回應(回執帶 <code>existing: true</code>), 所以串接方不必自己記「誰來過了」, 每次都送同一道 join 就好。有 <code>key</code> 沒 <code>id</code> 時, 編號是從 key 算出來的: 同一個 key 每次都是同一隻</td>
+                        <td class="desc">加入一隻<b>常駐</b>成員(會留下來散步, 不是路過的客串)。帶 <code>id</code> 指定誰入隊, 不帶就照 <code>minId</code> / <code>maxId</code> 隨機抽; 回執的 <code>id</code> 告訴你誰來了。隊伍上限與 <code>count</code> 參數同一個天花板(50), 滿了回 <code>party is full</code>。帶 <code>label</code> 名牌改寫那段文字(最多 24 個字, 一律當純文字); 帶 <code>key</code> 給這一隻一個代號——<b>同一個 key 只會有一隻</b>, 已經在隊上就不再加、那一隻跳一下並冒一個隨機的心情當作回應(回執帶 <code>existing: true</code>), 所以串接方不必自己記「誰來過了」, 每次都送同一道 join 就好。key 不決定是哪一隻: 沒帶 <code>id</code> 照樣抽, 離場再回來就重新抽</td>
                     </tr>
                     <tr>
                         <td class="name">leave</td>
@@ -798,15 +798,15 @@
                     <tr><td class="name">allow</td><td class="def">全部</td>
                         <td class="desc">指令白名單, 逗號分隔(如 <code>allow=feed,poke</code>)。看不懂的名稱會被剔除; 要<b>一個都不收</b>得明講 <code>allow=none</code></td></tr>
                     <tr><td class="name">cooldown</td><td class="def">3000</td>
-                        <td class="desc"><b>同一個 sender 的冷卻 ms</b>。widget 端的節流是「全場」額度, 這一層讓額度不會被單一來源一口氣吃光。<code>0</code> = 不擋</td></tr>
+                        <td class="desc"><b>同一個 sender 下指令的冷卻 ms</b>。widget 端的節流是「全場」額度, 這一層讓額度不會被單一來源一口氣吃光。只管指令, 到場名單的反應不受它影響。<code>0</code> = 不擋</td></tr>
                     <tr><td class="name">q</td><td class="def">—</td>
                         <td class="desc">轉交給 widget 的參數, 例 <code>q=theme%3Dgrass%26count%3D6</code>(記得 URL 編碼: <code>=</code> 是 <code>%3D</code>、<code>&amp;</code> 是 <code>%26</code>)</td></tr>
                     <tr><td class="name">presence</td><td class="def">off</td>
-                        <td class="desc"><b>到場名單</b>: <code>on</code> = 誰發過訊息, 誰就有一隻掛著自己名字的常駐成員; 再發一則, 他那一隻跳一下。認人靠 <code>sender</code>, 牌子寫顯示用的名字(沒有就寫 sender), 同一個人每次都是同一隻</td></tr>
+                        <td class="desc"><b>到場名單</b>: <code>on</code> = 誰發過訊息, 誰就有一隻掛著自己名字的常駐成員; 之後每發一則, 他那一隻就跳一下、冒一個隨機的心情(不吃 cooldown)。認人靠 <code>sender</code>, 牌子寫顯示用的名字(沒有就寫 sender), 每個人的那一隻是入隊時抽的</td></tr>
                     <tr><td class="name">presenceMax</td><td class="def">12</td>
                         <td class="desc">名單最多幾位(1 ~ 49)。滿了之後, 新來的人會請<b>最久沒出聲</b>的那一位先離場</td></tr>
                     <tr><td class="name">presenceIdle</td><td class="def">20</td>
-                        <td class="desc">安靜幾<b>分鐘</b>就離場(0 ~ 1440), 再開口就回來。<code>0</code> = 不因為安靜而離場</td></tr>
+                        <td class="desc">安靜幾<b>分鐘</b>就離場(0 ~ 1440), 再開口就回來(重新抽一隻)。<code>0</code> = 不因為安靜而離場(名單滿了照樣請最久沒出聲的讓位)</td></tr>
                     <tr><td class="name">presenceSkip</td><td class="def">—</td>
                         <td class="desc">不列入名單的 sender, 逗號分隔、不分大小寫(例如頁面主人自己、自動發訊息的帳號)</td></tr>
                     <tr><td class="name">status</td><td class="def">on</td>

@@ -71,8 +71,9 @@ const REMOTE_COMMANDS = {
     // 另外兩個選填欄位讓「這一隻是誰的」成立：
     //   label  名牌改寫這段文字（不寫「No.編號 名字」）
     //   key    這一隻的代號。同一個 key 只會有一隻——已經在隊上就不再加，
-    //          那一隻開心跳一下當作回應（回執帶 existing: true）。
-    //          所以串接方不必自己記「誰來過了」，每次都送同一道 join 就好
+    //          那一隻跳一下、冒一個隨機的心情當作回應（回執帶 existing: true）。
+    //          所以串接方不必自己記「誰來過了」，每次都送同一道 join 就好。
+    //          代號不決定是哪一隻：沒帶 id 照樣抽，要固定是誰就連 id 一起帶
     join(msg) {
         const key = remoteKey(msg.key);
         const label = cleanLabel(msg.label);
@@ -84,7 +85,7 @@ const REMOTE_COMMANDS = {
                     mate.label = label;
                     renderNametag(mate);
                 }
-                mate.poke(); // 正被抓在手上的戳不動（poke 自己會擋）
+                mate.react(); // 正被抓在手上的不動（react 自己會擋）
                 return { ok: true, id: mate.id, key, existing: true };
             }
             if (remoteJoining.has(key)) {
@@ -101,9 +102,8 @@ const REMOTE_COMMANDS = {
                 return { ok: false, reason: 'id must be 1~1025' };
             }
         } else {
-            // 有代號就照代號挑（同一個 key 每次都是同一隻），沒有才抽
-            id = key ? pickKeyed(key, CONFIG.minId, CONFIG.maxId)
-                : pickOne(CONFIG.minId, CONFIG.maxId);
+            // 有代號也照樣抽：每次入隊都是隨機的一隻，離場之前一直是牠
+            id = pickOne(CONFIG.minId, CONFIG.maxId);
         }
         if (key) remoteJoining.set(key, id);
         getSizeScale(id).then(scale => {

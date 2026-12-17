@@ -200,7 +200,7 @@ for (const f of jsFiles) {
 // 把要測的東西掛到 globalThis：頂層 let/const/class 活在同一個
 // global lexical scope（與瀏覽器的傳統 <script> 一致），跨檔拿得到
 vm.runInContext(
-    'globalThis.__T = { Pokemon, buildBubbleFrame, getEmoteURI, EMOTE_ICONS, EMOTE_PALETTE, CONFIG, fallbackSizeScale, QUERY_PARAMS, initGround, buildGroundTexture, GROUND_THEMES, Cameo, scheduleFlyby, spawnFlyby, cameos, pokemons, remoteStamps, throwBerry, updateBerries, feedingBusy, removeBerry, BERRY_ART, BERRY_PALETTE, getBerries: () => berries, Snatcher, updateSnatch, getSnatch: () => activeSnatch, getPending: () => pendingSnatch, resolveTheme, initWeather, THEME_WEATHER, updateBerryShadow, sun, refreshSun, updateSun, setSunOvercast, sunShadowTransform, sunHours, parseTimeParam, BERRY_SHADOW_W, SUN_TICK_MS, applyQueryOverrides, groundSurface, attachReflection, reflectTransform, reflectStrength, SPRITE_FOOT_GAP, nightLevel, deepNightLevel, updateNight, buildNight, litCount, revealNight, getNightEl: () => nightEl, NIGHT_TICK_MS, NIGHT_GLOW_RISE, POKE_TYPE_NAMES, NOCTURNAL_TYPES, typePool, rangePool, sampleUnique, nightBias, pickRoster, pickOne, pickKeyed, pokeName, attachNametag, renderNametag, cleanLabel, sleepiness, circadianScale, idleChanceNow, idleTimeScale, moveScale, hopScale, idleJumpChanceNow, greetChanceNow, moodChanceNow, sleepEmoteChance, gameLoop, seasonForMonth, seasonNow, initSeason, buildSeason, updateSeason, getSeasonURI, SEASONS, SEASON_TICK_MS, getSeasonEl: () => seasonEl };',
+    'globalThis.__T = { Pokemon, buildBubbleFrame, getEmoteURI, EMOTE_ICONS, EMOTE_PALETTE, CONFIG, fallbackSizeScale, QUERY_PARAMS, initGround, buildGroundTexture, GROUND_THEMES, Cameo, scheduleFlyby, spawnFlyby, cameos, pokemons, remoteStamps, throwBerry, updateBerries, feedingBusy, removeBerry, BERRY_ART, BERRY_PALETTE, getBerries: () => berries, Snatcher, updateSnatch, getSnatch: () => activeSnatch, getPending: () => pendingSnatch, resolveTheme, initWeather, THEME_WEATHER, updateBerryShadow, sun, refreshSun, updateSun, setSunOvercast, sunShadowTransform, sunHours, parseTimeParam, BERRY_SHADOW_W, SUN_TICK_MS, applyQueryOverrides, groundSurface, attachReflection, reflectTransform, reflectStrength, SPRITE_FOOT_GAP, nightLevel, deepNightLevel, updateNight, buildNight, litCount, revealNight, getNightEl: () => nightEl, NIGHT_TICK_MS, NIGHT_GLOW_RISE, POKE_TYPE_NAMES, NOCTURNAL_TYPES, typePool, rangePool, sampleUnique, nightBias, pickRoster, pickOne, pokeName, attachNametag, renderNametag, cleanLabel, sleepiness, circadianScale, idleChanceNow, idleTimeScale, moveScale, hopScale, idleJumpChanceNow, greetChanceNow, moodChanceNow, sleepEmoteChance, gameLoop, seasonForMonth, seasonNow, initSeason, buildSeason, updateSeason, getSeasonURI, SEASONS, SEASON_TICK_MS, getSeasonEl: () => seasonEl, REACT_EMOTES };',
     sandbox,
 );
 const T = sandbox.__T;
@@ -3159,8 +3159,12 @@ group('19. 色違星星特效定時重播');
             sentBy('XiaoMing', '小明', 0) === '[{"cmd":"join","key":"xiaoming","label":"小明"}]');
         check('沒有顯示名稱 → 牌子寫 sender 原本的樣子',
             sentBy('AHua', null, 1000) === '[{"cmd":"join","key":"ahua","label":"AHua"}]');
-        check('同一個人再發一則 → 還是 join（widget 認得 key，只會跳一下）、名單不變多',
+        check('同一個人再發一則 → 還是 join（widget 認得 key，只會跳一下、換個心情）、名單不變多',
             sentBy('xiaoming', '小明', 2000) === '[{"cmd":"join","key":"xiaoming","label":"小明"}]' && here.size() === 2);
+        check('300 毫秒內又一則 → 不送（畫面上還是同一跳）',
+            sentBy('xiaoming', '小明', 2100) === '[]');
+        check('間隔從上一道送出的 join 算，不是從上一則訊息：連發也不會一直被吞',
+            sentBy('xiaoming', '小明', 2350) === '[{"cmd":"join","key":"xiaoming","label":"小明"}]');
         check('不列入的名字與沒有 sender 的訊息 → 什麼都不送',
             sentBy('HOST', '主人', 3000) === '[]' && sentBy(null, null, 3000) === '[]'
             && sentBy('  ', null, 3000) === '[]' && here.size() === 2);
@@ -3169,7 +3173,7 @@ group('19. 色違星星特效定時重播');
             === '[{"cmd":"leave","key":"ahua"},{"cmd":"join","key":"newbie","label":"newbie"}]' && here.size() === 2);
         check('還沒安靜到門檻 → 沒有人離場', JSON.stringify(here.sweep(9 * 60000)) === '[]');
         check('安靜超過 presenceIdle 分鐘 → 離場（只有超過的那一位）',
-            JSON.stringify(here.sweep(2000 + 10 * 60000)) === '[{"cmd":"leave","key":"xiaoming"}]' && here.size() === 1);
+            JSON.stringify(here.sweep(2350 + 10 * 60000)) === '[{"cmd":"leave","key":"xiaoming"}]' && here.size() === 1);
         const stay = B.makeBridgePresence(B.parseBridgeConfig('?presence=on&presenceIdle=0'));
         stay.touch('a', null, 0);
         check('presenceIdle=0 → 不因為安靜而離場', JSON.stringify(stay.sweep(1e12)) === '[]' && stay.size() === 1);
@@ -3219,17 +3223,17 @@ group('19. 色違星星特效定時重播');
             sentCmds(live) === '[{"ns":"poke-stroll","cmd":"join","key":"xiaoming","label":"小明"},'
             + '{"ns":"poke-stroll","cmd":"join","key":"ahua","label":"ahua"}]', sentCmds(live));
         check('狀態列帶名單人數', /名單 2 位/.test(live.status.textContent), live.status.textContent);
-        say(live, ':xiaoming!id@host PRIVMSG #room :連發');
-        check('同一個人冷卻內連發 → 不重送', live.posted.length === 2);
-        live.clock += 5000;
-        say(live, ':xiaoming!id@host PRIVMSG #room :過了冷卻');
-        check('過了冷卻再發 → 再送一次 join（widget 那一端只會跳一下）',
+        say(live, ':xiaoming!id@host PRIVMSG #room :同一瞬間又一則');
+        check('同一個人同一瞬間又一則 → 不重送（還是同一跳）', live.posted.length === 2);
+        live.clock += 1000;
+        say(live, ':xiaoming!id@host PRIVMSG #room :一秒後再一則');
+        check('一秒後再一則 → 再送一次 join：到場名單不吃 cooldown，講一句就跳一下',
             live.posted.length === 3 && live.posted[2].key === 'xiaoming');
         say(live, ':svc.example NOTICE * :系統公告，沒有發訊者');
         check('認不出發訊者的行 → 不算到場', live.posted.length === 3);
         // 安靜太久：掃的那支計時器自己會再排下一輪
         const sweeps = live.timers.filter(t => t.ms === 30000);
-        live.clock += 58000; // ahua 安靜了 63 秒，xiaoming 58 秒（門檻 1 分鐘）
+        live.clock += 59500; // ahua 安靜了 60.5 秒，xiaoming 59.5 秒（門檻 1 分鐘）
         sweeps[0].fn();
         check('安靜超過門檻的離場，還沒到的留著',
             live.posted.length === 4 && JSON.stringify(live.posted[3]) === '{"ns":"poke-stroll","cmd":"leave","key":"ahua"}'
@@ -3239,6 +3243,10 @@ group('19. 色違星星特效定時重播');
         say(both, ':xiaoming!id@host PRIVMSG #room :!feed 2');
         check('指令與到場可以同時算：先入隊，再照做',
             both.posted.map(m => m.cmd).join(',') === 'join,feed' && both.posted[1].count === 2);
+        both.clock += 1000;
+        say(both, ':xiaoming!id@host PRIVMSG #room :!feed 1');
+        check('cooldown 只擋指令：一秒後再下指令 → 那一隻照樣跳，指令不重做',
+            both.posted.map(m => m.cmd).join(',') === 'join,feed,join');
 
         const plain = boot('?ws=wss://svc.example/stream');
         say(plain, ':xiaoming!id@host PRIVMSG #room :大家好');
@@ -4360,22 +4368,6 @@ group('19. 色違星星特效定時重播');
         check('沒帶 labels 就不動設定', overrides('?count=2').labels === CONFIG.labels);
         sandbox.location.search = savedSearch;
 
-        // ---- 照代號挑：同一個 key 永遠同一隻 ----
-        const picked = T.pickKeyed('xiaoming', 1, 649);
-        check('同一個 key 每次都對到同一個編號',
-            [1, 2, 3].every(() => T.pickKeyed('xiaoming', 1, 649) === picked)
-            && Number.isInteger(picked) && picked >= 1 && picked <= 649, String(picked));
-        const spread = new Set(Array.from({ length: 200 }, (_, i) => T.pickKeyed(`user${i}`, 1, 649)));
-        check('不同的 key 散得開（200 個 key 至少對到 150 種）', spread.size >= 150, String(spread.size));
-        check('落在指定的編號範圍內',
-            Array.from({ length: 200 }, (_, i) => T.pickKeyed(`k${i}`, 100, 110)).every(id => id >= 100 && id <= 110));
-        CONFIG.team = ['electric'];
-        check('吃 team：只從那些屬性裡挑（假表上電系只有皮卡丘）', T.pickKeyed('xiaoming', 1, 649) === 25);
-        CONFIG.team = ['dragon'];
-        check('team 在範圍內一隻都沒有 → 退回整段範圍，不會挑不出來',
-            Number.isInteger(T.pickKeyed('xiaoming', 1, 649)));
-        CONFIG.team = null;
-
         // ---- 遙控 join：帶 label 與 key ----
         T.pokemons.length = 0;
         const host = newPokemon(143);
@@ -4385,9 +4377,9 @@ group('19. 色違星星特效定時重播');
 
         send({ ns: 'poke-stroll', cmd: 'join', key: ' xiaoming ', label: ' 小明 ' });
         const first = lastReply();
-        check('join 帶 key → 回執帶 key（前後空白已去掉）與挑到的編號',
-            first?.ok === true && first?.key === 'xiaoming' && first?.id === T.pickKeyed('xiaoming', CONFIG.minId, CONFIG.maxId)
-            && first?.existing === undefined, JSON.stringify(first));
+        check('join 帶 key → 回執帶 key（前後空白已去掉）與抽到的編號',
+            first?.ok === true && first?.key === 'xiaoming' && Number.isInteger(first?.id)
+            && first.id >= CONFIG.minId && first.id <= CONFIG.maxId && first?.existing === undefined, JSON.stringify(first));
         // 查體型是非同步的：這段空檔同一個 key 再來一次，不能生出兩隻
         send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming', label: '小明' });
         check('還在入隊途中又來一次 → existing，編號相同',
@@ -4400,12 +4392,28 @@ group('19. 色違星星特效定時重播');
 
         xm.jumpV = 0;
         host.jumpV = 0;
+        // 骰子釘在 0：兩次都拿候選的第一個，「不跟上一次一樣」才驗得出來
+        const diceRandom = Math.random;
+        Math.random = () => 0;
         send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming', label: '小明今天很開心' });
         check('已經在隊上又 join → 不多一隻，那一隻跳一下（別人不動）',
             lastReply()?.existing === true && T.pokemons.length === 2 && xm.jumpV > 0 && host.jumpV === 0);
+        const mood = xm.bubbleName;
+        check('跳的同時冒一個隨機的心情（不是 Zzz、也不是色違的閃光）',
+            xm.bubble.style.display === 'block' && T.REACT_EMOTES.includes(mood)
+            && !T.REACT_EMOTES.includes('zzz') && !T.REACT_EMOTES.includes('sparkle'), mood);
         check('帶了新的 label → 牌子跟著換', tagText(xm) === '|小明今天很開心', tagText(xm));
+        xm.jumpV = 0;
         send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming' });
         check('再 join 沒帶 label → 牌子不動', tagText(xm) === '|小明今天很開心');
+        Math.random = diceRandom;
+        check('再一次 → 又跳一下，心情換成跟上一次不一樣的',
+            xm.jumpV > 0 && T.REACT_EMOTES.includes(xm.bubbleName) && xm.bubbleName !== mood, `${mood} → ${xm.bubbleName}`);
+        xm.state = 'HELD';
+        xm.jumpV = 0;
+        send({ ns: 'poke-stroll', cmd: 'join', key: 'xiaoming' });
+        check('正被抓在手上 → 不跳（回執照樣是 existing）', xm.jumpV === 0 && lastReply()?.existing === true);
+        xm.state = 'WALKING';
 
         // 隊伍滿了：已經在隊上的照樣有回應，新來的才被擋
         const filler = newPokemon(25);
@@ -4465,6 +4473,20 @@ group('19. 色違星星特效定時重播');
         send({ ns: 'poke-stroll', cmd: 'join', key: 'changed-mind' });
         await flush();
         check('之後同一個 key 還是進得來', byKey('changed-mind').length === 1);
+
+        // 代號不決定是哪一隻：沒帶 id 就照樣抽，同一個 key 離場再回來可以是別隻
+        T.remoteStamps.length = 0;
+        const origRandom = Math.random;
+        const drawn = [];
+        for (const r of [0, 0.999]) {
+            Math.random = () => r;
+            send({ ns: 'poke-stroll', cmd: 'join', key: 'again' });
+            drawn.push(lastReply()?.id);
+            send({ ns: 'poke-stroll', cmd: 'leave', key: 'again' });
+        }
+        Math.random = origRandom;
+        check('沒帶 id 的 join 照樣抽：同一個 key 離場再回來，抽到的是別隻',
+            drawn.every(Number.isInteger) && drawn[0] !== drawn[1], JSON.stringify(drawn));
 
         T.pokemons.length = 0;
         T.remoteStamps.length = 0;

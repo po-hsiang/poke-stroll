@@ -120,7 +120,7 @@ bridge.html?poll=https://your-service.example/latest.json&pollInterval=3000
 參數表見 [PARAMS.md](PARAMS.md) 的「指令橋接」一節。widget 本體完全不用改。
 
 加上 `presence=on` 就是**到場名單**:誰發過訊息,誰就有一隻**掛著自己名字**的常駐成員,
-再發一則牠就跳一下——不必學任何指令,講話本身就是參與。同一個人每次都是同一隻;
+每發一則牠就跳一下、冒一個隨機的心情——不必學任何指令,講話本身就是參與。每個人的那一隻是入隊時抽的;
 人數上限、安靜多久離場、哪些名字不列入都能調。
 
 ## 🎛️ 我要調!(config.js)
@@ -248,7 +248,7 @@ node test/params-doc.test.js
 node --test --experimental-test-coverage --test-coverage-exclude='test/**' test/widget.test.js
 ```
 
-用 Node 22 內建的覆蓋率,同樣不用裝東西。目前 **行 99.0%、函式 96.5%、分支 88.3%**,
+用 Node 22 內建的覆蓋率,同樣不用裝東西。目前 **行 99.0%、函式 96.5%、分支 88.2%**,
 CI 設了 95 / 95 / 84 的門檻,掉下去就紅燈。widget 自己的 js/ 幾乎都是滿的
 (`params.js`、`sun.js`、`roster.js`、`ground.js`、`weather.js`、`season.js`、
 `circadian.js`、`nametag.js`、`sprites.js` 都 100%),缺的那 1% 集中在兩處:
