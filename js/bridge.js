@@ -58,7 +58,8 @@ function parseBridgeConfig(search) {
         allow: new Set(allowNone ? [] : allowRaw.length ? allowRaw : BRIDGE_CMDS),
         // 到場名單（見 makeBridgePresence）：誰發過訊息，誰就有一隻掛著自己名字的常駐成員
         presence: (qs.get('presence') ?? 'off').toLowerCase() === 'on' ? 'on' : 'off',
-        presenceMax: Math.round(num('presenceMax', 12, 1, 49)),
+        // 0 = 不設上限：沒有人會因為名單滿了被請走（widget 那一端仍只裝得下 count 的上限那麼多隻）
+        presenceMax: Math.round(num('presenceMax', 12, 0, 49)),
         presenceIdle: num('presenceIdle', 20, 0, 1440), // 分鐘；0 = 不因為安靜而離場
         presenceSkip: new Set((qs.get('presenceSkip') ?? '').split(',')
             .map(s => s.trim().toLowerCase()).filter(Boolean)),
@@ -199,7 +200,7 @@ function makeBridgePresence(cfg) {
                 return [{ cmd: 'join', key, label }];
             }
             const out = [];
-            if (seen.size >= cfg.presenceMax) {
+            if (cfg.presenceMax > 0 && seen.size >= cfg.presenceMax) {
                 // 滿了：請最久沒出聲的那一位先離場。名額用完就不理新來的話，
                 // 剛開口的人看不到自己那一隻——這個功能對後到的人就等於不存在
                 let oldest = null;

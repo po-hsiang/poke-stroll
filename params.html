@@ -804,7 +804,7 @@
                     <tr><td class="name">presence</td><td class="def">off</td>
                         <td class="desc"><b>到場名單</b>: <code>on</code> = 誰發過訊息, 誰就有一隻掛著自己名字的常駐成員; 之後每發一則, 他那一隻就跳一下、冒一個隨機的心情(不吃 cooldown)。認人靠 <code>sender</code>, 牌子寫顯示用的名字(沒有就寫 sender), 每個人的那一隻是入隊時抽的</td></tr>
                     <tr><td class="name">presenceMax</td><td class="def">12</td>
-                        <td class="desc">名單最多幾位(1 ~ 49)。滿了之後, 新來的人會請<b>最久沒出聲</b>的那一位先離場</td></tr>
+                        <td class="desc">名單最多幾位(0 ~ 49)。滿了之後, 新來的人會請<b>最久沒出聲</b>的那一位先離場。<code>0</code> = 不設上限: 沒有人會被請走, 但 widget 本身最多 50 隻, 滿了之後才開口的人看不到自己那一隻</td></tr>
                     <tr><td class="name">presenceIdle</td><td class="def">20</td>
                         <td class="desc">安靜幾<b>分鐘</b>就離場(0 ~ 1440), 再開口就回來(重新抽一隻)。<code>0</code> = 不因為安靜而離場(名單滿了照樣請最久沒出聲的讓位)</td></tr>
                     <tr><td class="name">presenceSkip</td><td class="def">—</td>

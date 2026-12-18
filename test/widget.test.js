@@ -3177,6 +3177,12 @@ group('19. 色違星星特效定時重播');
         const stay = B.makeBridgePresence(B.parseBridgeConfig('?presence=on&presenceIdle=0'));
         stay.touch('a', null, 0);
         check('presenceIdle=0 → 不因為安靜而離場', JSON.stringify(stay.sweep(1e12)) === '[]' && stay.size() === 1);
+        const all = B.makeBridgePresence(B.parseBridgeConfig('?presence=on&presenceMax=0&presenceIdle=0'));
+        const joins = Array.from({ length: 60 }, (_, i) => JSON.stringify(all.touch('p' + i, null, i * 1000)));
+        check('presenceMax=0 → 不設上限：來幾個人就幾位，沒有人被請走',
+            all.size() === 60 && joins.every(s => !s.includes('leave')));
+        check('presenceMax 帶負數 → 夾成 0（不設上限），不是 1',
+            B.parseBridgeConfig('?presenceMax=-3').presenceMax === 0);
 
         // ---- 執行期的接線：連線 → 轉譯 → 投遞（假的 DOM、假的連線、假的時鐘）----
         // 上面驗的都是純函式；這裡驗它們有沒有真的被接起來，尤其是到場名單那一段
