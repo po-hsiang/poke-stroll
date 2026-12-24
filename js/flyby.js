@@ -16,8 +16,7 @@ class Cameo {
         this.direction = Math.random() > 0.5 ? 1 : -1;
         // 每次 ±15% 隨機，連續兩次客串速度也不會一模一樣
         this.speed = (CONFIG.flybySpeed ?? 5) * (0.85 + Math.random() * 0.3);
-        this.isShiny = Math.random() < (CONFIG.shinyChance ?? 0);
-        const shinyDir = this.isShiny ? 'shiny/' : '';
+        this.isShiny = rollShiny();
 
         this.height = Math.round(CONFIG.baseSize * sizeScale);
         this.el = document.createElement('div');
@@ -26,20 +25,12 @@ class Cameo {
         // （斜線 + 浮沉每一幀都在變，translate 不觸發 layout）
         this.el.style.bottom = '0px';
 
-        this.img = document.createElement('img');
-        this.img.className = 'sprite';
+        const sprite = createPokemonSprite(id, this.isShiny);
+        this.img = sprite.img;
+        sprite.whenReady(loaded => { if (!loaded) this.dead = true; });
         this.img.style.height = `${this.height}px`;
         // 原圖面向左：往右飛要鏡像
         this.img.style.transform = this.direction === 1 ? 'scaleX(-1)' : '';
-        this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/${shinyDir}${id}.gif`;
-        // 備援同散步成員：動圖 → 靜圖 → 直接取消這次客串
-        this.img.onerror = () => {
-            this.img.onerror = () => {
-                this.img.onerror = null;
-                this.dead = true;
-            };
-            this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${shinyDir}${id}.png`;
-        };
         this.el.appendChild(this.img);
 
         // 出發點：畫面外一個身位（寬度未載入前用高度概算，流星不等人）

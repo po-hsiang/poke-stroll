@@ -88,8 +88,9 @@ function nightBias() {
 }
 
 // 開場陣容（或遙控 join 補人）要抽的編號。回傳的順序是隨機的——
-// index 就是出生跑道，照抽選批次排會讓夜行系整排站在畫面同一側
-function pickRoster(count, min, max) {
+// index 就是出生跑道，照抽選批次排會讓夜行系整排站在畫面同一側。
+// bias 是深夜偏抽夜行系的機率，0 就是每一種機會都一樣
+function pickRoster(count, min, max, bias = nightBias()) {
     if (count <= 0) return [];
 
     // team：只抽這些屬性。名單真的空的（例如 team=dark&maxId=151，
@@ -101,7 +102,6 @@ function pickRoster(count, min, max) {
         console.warn(`[PokéFooter] team=${team.join(',')} 在編號 ${min} ~ ${max} 之間沒有任何寶可夢，已改回隨機抽選`);
     }
 
-    const bias = nightBias();
     if (bias > 0) {
         // 'primary'：夜行只認主屬性槽（理由見本檔開頭），跟 team 刻意不同
         const pool = typePool(NOCTURNAL_TYPES, min, max, 'primary');
@@ -125,4 +125,12 @@ function pickRoster(count, min, max) {
 // 所以 team 與夜間偏好對「後來才入隊的」也一樣生效
 function pickOne(min, max) {
     return pickRoster(1, min, max)[0] ?? randomInt(min, max);
+}
+
+// 換一隻用的：一次抽兩個不重複的編號，第一個剛好是原來那一隻才用第二個。
+// 名單只有原來那一種時，沒有第二個可換，也就不用一直重抽。
+// 夜行偏好是整隊的氣氛，不管這裡：指名要換的人等的是驚喜，半夜也該每一種機會都一樣
+function pickOther(min, max, current) {
+    const [first, second] = pickRoster(2, min, max, 0);
+    return (first === current ? second : first) ?? null;
 }

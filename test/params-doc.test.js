@@ -17,8 +17,8 @@ function check(cond, msg) {
     }
 }
 
-// 1) widget 的 QUERY_PARAMS 白名單，外加三個白名單外手動處理的特例：
-//    ids、team 與 labels——三個都收「逗號清單」，而白名單的型別只驗單一個值，
+// 1) widget 的 QUERY_PARAMS 白名單，外加手動處理的特例：
+//    ids、team、labels 與 keys 都收「逗號清單」，而白名單的型別只驗單一個值，
 //    所以它們在 applyQueryOverrides 裡各自手工解析。
 // 白名單住在 js/params.js（0.38.0 起主程式拆進 js/，一檔一職責）
 const widget = read('js/params.js');
@@ -30,8 +30,10 @@ const widgetKeys = new Set(
 widgetKeys.add('ids');
 widgetKeys.add('team');
 widgetKeys.add('labels');
+widgetKeys.add('keys');
 check(/qs\.get\('labels'\)/.test(widget), 'labels 真的有人讀（手動處理的特例不在白名單裡，改名會漏）');
-check(widgetKeys.size > 20, `widget 白名單解析出 ${widgetKeys.size} 個參數（含 ids、team、labels）`);
+check(/qs\.get\('keys'\)/.test(widget), 'keys 真的有人讀（手動處理的特例不在白名單裡，改名會漏）');
+check(widgetKeys.size > 20, `widget 白名單解析出 ${widgetKeys.size} 個參數（含 ids、team、labels、keys）`);
 
 // 2) PARAMS.md「參數總表」章節的每一列。
 // 只認這一章：文件後面還有別的表格（postMessage 的指令表、回執欄位表），
@@ -80,6 +82,7 @@ for (const a of sources) {
 const vmBox = { window: {} };
 require('vm').runInNewContext(read('config.js'), vmBox);
 const cfg = vmBox.window.POKE_CONFIG;
+check(cfg.keys === null, 'config.js 的 keys 預設不給代號');
 
 // 白名單的 path 是取值路徑：boundsMin → ['bounds', 'min']
 const paths = new Map(
@@ -136,7 +139,7 @@ check(pageBad.length === 0,
 // 3.6) 兩份文件的「允許範圍」欄 vs 白名單的 min/max/values。
 // 同樣是名稱同步擋不到的一種漂移：文件說 0 ~ 1、程式其實收到 5 也放行，
 // 讀者就照文件寫死了上限。這裡逐一比對全部參數的邊界與 enum 允許值。
-// （ids / team 不在白名單裡——兩個都收逗號清單，由 applyQueryOverrides
+// （ids / team / labels / keys 不在白名單裡——都收逗號清單，由 applyQueryOverrides
 //   手工解析，範圍欄是寫給人看的文字，跳過不比）
 const specs = new Map(
     [...(qpBlock ? qpBlock[1] : '').matchAll(/(\w+):\s*\{([^}]*)\}/g)].map(([, name, body]) => {

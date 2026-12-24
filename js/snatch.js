@@ -37,8 +37,7 @@ class Snatcher {
         this.shrinkT = 0;      // 遠走的縮小進度 0 → 1（吃 snatchShrinkRate 倍速）
         this.fadeT = 0;        // 遠走的變淡進度 0 → 1（吃 snatchFadeRate 倍速）
         this.scale = 1;
-        this.isShiny = Math.random() < (CONFIG.shinyChance ?? 0);
-        const shinyDir = this.isShiny ? 'shiny/' : '';
+        this.isShiny = rollShiny();
 
         this.height = Math.round(CONFIG.baseSize * sizeScale);
         // 速度 = 巡航（flybySpeed）× 各段倍率（snatchDiveRate / snatchFleeRate，
@@ -63,20 +62,12 @@ class Snatcher {
         this.el.className = 'cameo'; // 沿用客串樣式：pixelated、不可點擊
         this.el.style.bottom = '0px';
         this.el.style.zIndex = 20001; // 叼著果實的主角時刻：蓋過場上所有東西
-        this.img = document.createElement('img');
-        this.img.className = 'sprite';
+        const sprite = createPokemonSprite(id, this.isShiny);
+        this.img = sprite.img;
+        sprite.whenReady(loaded => { if (!loaded) this.dead = true; });
         this.img.style.height = `${this.height}px`;
         // 原圖面向左：往右飛要鏡像
         this.img.style.transform = this.direction === 1 ? 'scaleX(-1)' : '';
-        this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/${shinyDir}${id}.gif`;
-        // 備援同客串：動圖 → 靜圖 → 兩段都失敗就取消這場搶食
-        this.img.onerror = () => {
-            this.img.onerror = () => {
-                this.img.onerror = null;
-                this.dead = true;
-            };
-            this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${shinyDir}${id}.png`;
-        };
         this.el.appendChild(this.img);
         app.appendChild(this.el);
         this.render();

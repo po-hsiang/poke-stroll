@@ -427,6 +427,17 @@
             /* <img> 預設可以被原生拖放，會拖出一張半透明鬼影蓋掉我們自己的拖曳 */
             -webkit-user-drag: none;
         }
+
+        /* 翻面與起跳的 transform 每幀都由 updateDOM 接手，白光只改圖片的顏色與透明度 */
+        .sprite.swap-flash { animation: swap-flash 0.6s ease-out; }
+        @keyframes swap-flash {
+            0%   { filter: contrast(0) brightness(2); opacity: 0.55; }
+            20%  { filter: contrast(0) brightness(2); opacity: 1; }
+            100% { filter: contrast(1) brightness(1); opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .sprite.swap-flash { animation: none; }
+        }
     </style>
 </head>
 <body>

@@ -595,6 +595,7 @@
                 <select class="ctl embed-ctl" id="embed-bridge-mode" aria-label="橋接方式">
                     <option value="ws">ws: WebSocket 長連線</option>
                     <option value="poll">poll: 定時輪詢 JSON</option>
+                    <option value="control">control: 可信的控制通道</option>
                 </select>
                 <input class="embed-ctl" id="embed-bridge-src" type="text" spellcheck="false"
                        aria-label="來源網址" value="wss://your-service.example/stream">
@@ -634,6 +635,7 @@
                 <button class="btn" data-remote='{"cmd":"spawn"}'>🎲 spawn: 隨機客串</button>
                 <button class="btn" data-remote='{"cmd":"spawn","delivery":true}'>🎁 spawn: 信使鳥空投</button>
                 <button class="btn" data-remote='{"cmd":"join"}'>➕ join: 隨機加一隻常駐</button>
+                <button class="btn" data-remote='{"cmd":"swap","key":"xiaoming","label":"小明","req":"7"}'>🔄 swap: 幫小明換一隻</button>
                 <button class="btn" data-remote='{"cmd":"leave"}'>➖ leave: 隨機送走一隻</button>
                 <button class="btn" data-remote='{"cmd":"feed"}'>🍐 feed: 天降果實</button>
                 <button class="btn" data-remote='{"cmd":"poke"}'>👆 poke: 全員跳一下</button>
@@ -645,6 +647,7 @@
             <code>count</code> 會告訴你作用到幾隻)——先按食譜「全員色違遊行」再回來玩;
             <code>feed</code> 掉的果實數量隨機, 上限是「有空的」常駐成員數(一隻只追一顆);
             信使鳥空投時大家都在忙的話, 果實會被整顆叼走不落地;
+            <code>swap</code> 找不到小明會先加一隻, 再按就原地換一隻。
             <code>roster</code> 的回執就是目前陣容清單, 直接看下面的回執列。</p>
         </div>
 
@@ -695,6 +698,11 @@
                         <td class="desc">加入一隻<b>常駐</b>成員(會留下來散步, 不是路過的客串)。帶 <code>id</code> 指定誰入隊, 不帶就照 <code>minId</code> / <code>maxId</code> 隨機抽; 回執的 <code>id</code> 告訴你誰來了。隊伍上限與 <code>count</code> 參數同一個天花板(50), 滿了回 <code>party is full</code>。帶 <code>label</code> 名牌改寫那段文字(最多 24 個字, 一律當純文字); 帶 <code>key</code> 給這一隻一個代號——<b>同一個 key 只會有一隻</b>, 已經在隊上就不再加、那一隻跳一下並冒一個隨機的心情當作回應(回執帶 <code>existing: true</code>), 所以串接方不必自己記「誰來過了」, 每次都送同一道 join 就好。key 不決定是哪一隻: 沒帶 <code>id</code> 照樣抽, 離場再回來就重新抽</td>
                     </tr>
                     <tr>
+                        <td class="name">swap</td>
+                        <td class="range">key(必填)<br>label(選填, 文字)</td>
+                        <td class="desc">幫那個代號<b>換一隻</b>。照 <code>join</code> 的編號範圍與 <code>team</code> 抽, 每一種機會都一樣(深夜也不偏抽夜行系), 一定跟現在不同種。原本那一隻繼續散步, 等新的查好體型、載好圖才交接。新的站回原地、沿用方向和名牌, 沒自訂文字才用 <code>label</code>。代號不在也會先等圖再入隊(滿隊回 <code>party is full</code>), 正在入隊就接手。只抽得到現在這一種就不換, 等待時被送走就回 <code>key not found</code>。連換兩次會一起載圖、照順序交接, 撞到剛換上來的那一種就再抽一次。</td>
+                    </tr>
+                    <tr>
                         <td class="name">leave</td>
                         <td class="range">id(選填)<br>key(選填)</td>
                         <td class="desc">送走一隻常駐成員。帶 <code>key</code> 送那個代號的那一隻(不在場上回 <code>key not found</code>), 帶 <code>id</code> 指定圖鑑編號(同編號多隻就送最晚入隊的), 都不帶就隨機挑; 回執的 <code>id</code> 告訴你誰走了。<b>最後一隻不送</b>(回 <code>last one standing</code>); 正在追的果實會一併收走, 不留孤兒果實; 正被滑鼠抓在手上的會先自動鬆手</td>
@@ -716,11 +724,33 @@
         <div class="card rules" style="margin-bottom:16px">
             <ul>
                 <li><b>訊息格式</b>: <code>{ ns: 'poke-stroll', cmd: '…', …參數 }</code>。沒帶 <code>ns</code> 的訊息一律無視——父頁面常有別的 iframe 在互傳訊息, 不是寄給我們的信不拆。</li>
-                <li><b>回執</b>: 每道指令都回 <code>{ ns, re, ok, count?, id?, key?, existing?, roster?, reason? }</code> 給發送方; <code>reason</code> 可能是 <code>unknown cmd</code> / <code>id must be 1~1025</code> / <code>id not found</code> / <code>key not found</code> / <code>cameo pools not loaded</code> / <code>page hidden</code>(背景分頁不演視覺效果) / <code>rate limited</code> / <code>party is full</code> / <code>last one standing</code> / <code>berry is off</code> / <code>everyone is busy</code> / <code>count must be &gt;= 1</code>。</li>
+                <li>開場就給代號用 <code>?count=1&amp;labels=小明&amp;keys=xiaoming</code>。之後用 <code>key: 'xiaoming'</code> 就指得到小明那一隻。</li>
                 <li><b>節流</b>: 每秒最多 <code>remoteRateLimit</code>(預設 10)道, 超額整道丟棄——高頻灌指令也拖不垮渲染。</li>
                 <li><b>總開關</b>: <code>?remote=off</code> 後完全靜默(連回執都不給, 像沒這功能)。</li>
                 <li><b>刻意不驗 origin</b>: 指令全是無害的視覺效果、無機密無狀態, 最壞情況是有人在他自己的頁面上讓皮卡丘跳舞。要鎖就直接 <code>remote=off</code>。</li>
             </ul>
+        </div>
+
+        <h2>回執</h2>
+        <p class="sec-note">每道指令都會回一則給發送方。<code>swap</code> 先擲好色違、載對應的圖, 交接後立刻開始白光並送回執, 不用等白光演完。
+            每次抽到的那一隻最多等 2 秒(動圖失敗改載靜圖也算在裡面)。逾時照樣交接、回執, 等圖真的載好才亮白光。
+            兩張圖都載不到就不換, 回 <code>image not loaded</code>, 原本那一隻留著。逾時交接之後才確定載不到的, 那一隻會收起來, 免得露出破圖示。
+            其他指令當場回, 想知道回的是哪一道就帶 <code>req</code>。</p>
+        <div class="tablewrap" style="margin-bottom:16px">
+            <table>
+                <thead><tr><th>欄位</th><th>說明</th></tr></thead>
+                <tbody>
+                    <tr><td class="name">ns / re / ok</td><td class="desc">固定的 <code>poke-stroll</code>、回應的指令名與是否成功</td></tr>
+                    <tr><td class="name">req</td><td class="desc">選填, 字串或數字, 最多 64 個字。有帶就原樣回給你, 失敗、節流和不認得的指令也一樣</td></tr>
+                    <tr><td class="name">count</td><td class="desc"><code>poke</code> / <code>burst</code> 作用到幾隻、<code>feed</code> 掉幾顆或 <code>roster</code> 常駐總數</td></tr>
+                    <tr><td class="name">id / key</td><td class="desc"><code>join</code> / <code>swap</code> / <code>leave</code> 加入、換上或送走的圖鑑編號與代號(有帶才有)。空投的 <code>id</code> 是 225</td></tr>
+                    <tr><td class="name">name / shiny</td><td class="desc"><code>swap</code> 換上來的繁中名與是否色違</td></tr>
+                    <tr><td class="name">previous</td><td class="desc"><code>swap</code> 換下來那一隻的 <code>{ id, name }</code>。新加入或接手入隊時是 <code>null</code></td></tr>
+                    <tr><td class="name">existing</td><td class="desc"><code>join</code> 回 <code>true</code> 表示那個代號已經在隊上或正在入隊</td></tr>
+                    <tr><td class="name">roster</td><td class="desc"><code>roster</code> 查到的常駐陣容陣列, 欄位見上面的指令表</td></tr>
+                    <tr><td class="name">reason</td><td class="desc">失敗時可能是 <code>unknown cmd</code> / <code>id must be 1~1025</code> / <code>id not found</code> / <code>key is required</code> / <code>key not found</code> / <code>no other candidate</code> / <code>image not loaded</code> / <code>cameo pools not loaded</code> / <code>page hidden</code>(背景分頁不演視覺效果) / <code>rate limited</code> / <code>party is full</code> / <code>last one standing</code> / <code>berry is off</code> / <code>everyone is busy</code> / <code>count must be &gt;= 1</code></td></tr>
+                </tbody>
+            </table>
         </div>
 
         <h2 style="margin-top:40px">指令橋接(bridge.html)</h2>
@@ -732,9 +762,11 @@
             <span class="label">開一頁就開始運作(擇一)</span>
             <code class="q" id="bridge-ws">bridge.html?ws=wss://your-service.example/stream</code>
             <code class="q" id="bridge-poll">bridge.html?poll=https://your-service.example/latest.json&amp;pollInterval=3000</code>
+            <code class="q" id="bridge-control">bridge.html?control=ws://127.0.0.1:9100/overlay</code>
             <div class="row">
                 <button class="btn" data-copy-el="bridge-ws">📋 複製 ws 版</button>
                 <button class="btn" data-copy-el="bridge-poll">📋 複製輪詢版</button>
+                <button class="btn" data-copy-el="bridge-control">📋 複製控制通道版</button>
                 <a class="btn" href="./bridge.html" target="_blank" rel="noopener"
                    style="display:inline-flex; align-items:center; text-decoration:none">↗ 開啟 bridge.html</a>
             </div>
@@ -743,7 +775,7 @@
 
         <div class="tablewrap" style="margin-bottom:16px">
             <table>
-                <thead><tr><th>來源送來的東西</th><th>解讀</th></tr></thead>
+                <thead><tr><th>一般來源(ws / poll)送來的東西</th><th>解讀</th></tr></thead>
                 <tbody>
                     <tr>
                         <td class="name">{"cmd":"feed","count":2}</td>
@@ -787,12 +819,14 @@
                 <tbody>
                     <tr><td class="name">ws</td><td class="def">—</td>
                         <td class="desc">WebSocket 來源網址。斷線自動重連, 退避 1→2→4…秒, 最多 30 秒</td></tr>
+                    <tr><td class="name">control</td><td class="def">—</td>
+                        <td class="desc">可信的控制通道。填自己程式的 WebSocket 網址, 可單用或搭配 <code>ws</code> / <code>poll</code>。等 widget 載好才連, 斷線也會重連(1 ~ 30 秒)。左上角看得到連上了沒</td></tr>
                     <tr><td class="name">poll</td><td class="def">—</td>
                         <td class="desc">改用輪詢: 定期 GET 這個網址, 回傳 JSON 物件或陣列。與 <code>ws</code> 擇一</td></tr>
                     <tr><td class="name">pollInterval</td><td class="def">3000</td>
                         <td class="desc">輪詢間隔 ms(500 ~ 600000)</td></tr>
                     <tr><td class="name">hello</td><td class="def">—</td>
-                        <td class="desc">連上後要先送出的行, <code>|</code> 分隔——有些文字協定得先報到才會開始送資料</td></tr>
+                        <td class="desc"><code>ws</code> 連上後要先送出的行, <code>|</code> 分隔——有些文字協定得先報到才會開始送資料</td></tr>
                     <tr><td class="name">prefix</td><td class="def">!</td>
                         <td class="desc">文字指令的前綴</td></tr>
                     <tr><td class="name">allow</td><td class="def">全部</td>
@@ -817,7 +851,12 @@
 
         <div class="card rules" style="margin-bottom:16px">
             <ul>
-                <li><b>保活</b>: 來源送 <code>PING</code> 會自動回 <code>PONG</code>(許多文字協定的慣例)。</li>
+                <li><b>控制通道只接信任的程式。</b> <code>control</code> 每個文字 frame 收一個 JSON 物件, <code>cmd</code> 要是字串。
+                    例如 <code>{"cmd":"swap","key":"xiaoming","label":"小明","req":"7"}</code>。
+                    橋接頁固定補上 <code>ns: 'poke-stroll'</code>, 其他欄位原樣轉交。不吃 <code>allow</code> 和 <code>cooldown</code>,
+                    也不算到場。widget 的總開關與節流仍然有效。</li>
+                <li>只有帶 <code>req</code> 的回執才會從控制通道送回去, 斷線時不補送。一般來源不收 <code>swap</code>, 也不轉交 <code>req</code>。</li>
+                <li><b>保活</b>: <code>ws</code> 來源送 <code>PING</code> 會自動回 <code>PONG</code>(許多文字協定的慣例)。</li>
                 <li><b>除錯</b>: 回執若是 <code>ok:false</code> 會印在 console——不必猜是「沒送到」還是「送到了但被拒絕」。</li>
                 <li><b>兩層防護</b>: 橋接頁擋同來源的高頻, widget 端另有全場每秒節流, 兩層各管各的。</li>
                 <li><b>到場名單怎麼開</b>: <code>bridge.html?ws=…&amp;presence=on&amp;allow=none&amp;q=count%3D1%26labels%3D小明%26nametag%3Don</code>——開場只有一隻、掛「小明」, 之後每個發訊息的人各多一隻; <code>allow=none</code> 表示來源不能下指令, 只算到場。名字上不上畫面看 widget 的 <code>nametag</code>, 沒有滑鼠的環境記得帶 <code>nametag=on</code>。</li>
@@ -920,10 +959,12 @@
           desc: '名牌：頭頂上的「No.25 皮卡丘」（繁體中文官方譯名，對照表 pokemon_names.js 隨 widget 一起送，不打 API）。認得出名字才有話題；編號則是給嵌入方看的——想把牠釘進陣容就是 ?ids=25 的那個 25，滑鼠移上去就抄得到。hover = 滑鼠移到那一隻身上才浮出來（預設）：OBS 與 pointer-events: none 的 iframe 本來就沒有滑鼠碰得到，等於預設不出現、畫面維持乾淨。on = 一直掛著（OBS 沒有滑鼠，想讓名字上鏡就用這個；導覽與活動看板也適用）。off = 完全不做（連元素都不會產生）。名牌自帶深色底 + 淺色字，白底深底都讀得到；色違的名字是金色的。⚠️ 站得近時左邊那隻的名牌會被右邊鄰居的身體壓住——每一隻的堆疊層級按 X 座標排，名牌只在「同一隻的本體之間」保證在最上層（跟對話框同一個限制，見 bubbleLayer）。count 開很大又想讓名字都看得到，就把 personalSpace 調大讓牠們站散一點。與 bubblePosition=top 搭配時，對話框會自動往上讓開一層（僅 on 模式；hover 模式的名牌在上層，滑過去蓋住的是對話框而不是名字）' },
         { name: 'nametagSize',    type: 'int',   range: '6 ~ 40',        def: '11',     group: '名牌', sample: 'nametag=on&nametagSize=18',
           desc: '名牌字級 px。不跟體型縮放——名字是拿來讀的，小隻的名字更小只會更難讀。OBS 疊在 1080p 畫面上時建議放大到 14 ~ 18' },
+        { name: 'keys',           type: 'list',  range: '最多 50 個, 每個最多 64 字', def: '—', group: '名牌', sample: 'count=1&labels=小明&keys=xiaoming&nametag=on',
+          desc: '開場成員的代號, 跟 labels 一樣逗號分隔、照順序對。空著的不給, 重複的只留第一個。用 keys=xiaoming 就能在遙控 poke / swap / leave 時用 key 指名小明那一隻' },
         { name: 'labels',         type: 'list',  range: '最多 50 個，每個最多 24 字', def: '—', group: '名牌', sample: 'count=1&labels=小明&nametag=on',
           desc: '開場成員的名牌文字，逗號分隔、照順序對（第一個給第一隻），空著的位置不改。有給的那一隻，名牌只寫這段文字（不寫「No.編號 名字」）——只放一隻、掛上自己的名字就是 count=1&labels=小明。牌子要回答的問題從「這是哪一種」變成「這是誰的」。換行與控制字元當成空白，內容一律當純文字。後來才入隊的要掛名字，走遙控 join 的 label' },
         { name: 'shinyChance',    type: 'float', range: '0 ~ 1',         def: '1/100',  group: '色違', sample: 'shinyChance=1',
-          desc: '每一隻獨立擲骰出現色違的機率（預設調得比正作的 1/4096 高很多，直播才熱鬧）。色違登場時必定亮出金色閃光對話框 + 星星四散特效，且該對話框有 4 秒保護期，不會被隨後的心情或被戳的愛心蓋掉' },
+          desc: '每一隻獨立擲骰出現色違的機率（預設調得比正作的 1/4096 高很多，畫面才熱鬧）。色違登場時必定亮出金色閃光對話框 + 星星四散特效，且該對話框有 4 秒保護期，不會被隨後的心情或被戳的愛心蓋掉' },
         { name: 'shinyBurstDuration', type: 'int', range: '100 ~ 10000', def: '1500',   group: '色違', sample: 'shinyChance=1&shinyBurstDuration=3000',
           desc: '色違星星特效的飛散＋淡出總時長 ms' },
         { name: 'shinyBurstScale', type: 'float', range: '0.1 ~ 5', def: '1.5', group: '色違', sample: 'shinyChance=1&shinyBurstScale=2',
@@ -1230,9 +1271,10 @@
         document.getElementById('embed-bridge').textContent = bridgeUrl();
     }
     document.getElementById('embed-bridge-mode').addEventListener('change', e => {
-        // 兩種來源的網址長得不一樣，切換時把還沒動過的預設值換成對的那一組
+        // 切換方式時只換掉示範網址，別蓋掉自己填的
         const srcEl = document.getElementById('embed-bridge-src');
         const presets = { ws: 'wss://your-service.example/stream',
+                          control: 'ws://127.0.0.1:9100/overlay',
                           poll: 'https://your-service.example/latest.json' };
         if (Object.values(presets).includes(srcEl.value.trim())) srcEl.value = presets[e.target.value];
         refreshEmbeds();

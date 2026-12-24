@@ -18,12 +18,45 @@ const EXCLAIM_MS = 1500; // 驚嘆號框的停留時長（黑線出現時會提�
 const REACT_EMOTES = ['heart', 'note', 'exclaim', 'question', 'scribble', 'poop'];
 const REACT_EMOTE_MS = 2000;
 
+function rollShiny() {
+    return Math.random() < (CONFIG.shinyChance ?? 0);
+}
+
+// 預載與登場用同一個 img。動圖失敗退到靜圖時，交接也不必再試一次動圖。
+// 圖可能在交接前或逾時交接後才載好，兩邊都能拿到同一個結果
+function createPokemonSprite(id, shiny) {
+    const img = document.createElement('img');
+    img.className = 'sprite';
+    const base = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/';
+    const file = (shiny ? 'shiny/' : '') + id;
+    let loaded;
+    const waiting = [];
+    const finish = ok => {
+        img.onerror = null;
+        loaded = ok;
+        waiting.splice(0).forEach(fn => fn(ok));
+    };
+    img.addEventListener('load', () => finish(true), { once: true });
+    img.onerror = () => {
+        img.onerror = () => finish(false);
+        img.src = base + file + '.png';
+    };
+    img.src = base + 'versions/generation-v/black-white/animated/' + file + '.gif';
+    return {
+        img,
+        whenReady(fn) {
+            if (loaded === undefined) waiting.push(fn);
+            else fn(loaded);
+        },
+    };
+}
+
 class Pokemon {
     constructor(id, container, sizeScale, laneIndex, groundLift = 0, who = null) {
         this.id = id;
         this.container = container;
         this.sizeScale = sizeScale;
-        // 「這一隻是誰的」：自訂名牌文字與代號（labels 參數或遙控 join 給的，沒有就是 null）。
+        // 「這一隻是誰的」：開場或遙控給的名牌文字與代號，沒有就是 null。
         // 同一個圖鑑編號可以有很多隻，之後要指名某一隻只有代號說得清楚
         this.label = who?.label ?? null;
         this.key = who?.key ?? null;
@@ -81,40 +114,11 @@ class Pokemon {
             || 'rgba(0, 0, 0, 0.2)';
         this.el.appendChild(this.shadow);
 
-        // 色違判定：每一隻「獨立」擲骰，不是一次骰全體
-        this.isShiny = Math.random() < (CONFIG.shinyChance ?? 0);
-        const shinyDir = this.isShiny ? 'shiny/' : '';
-
-        // 圖片：高度依體型分級縮放（寬度 auto，會等比例跟著縮）
-        this.img = document.createElement('img');
-        this.img.className = 'sprite';
+        // 換人得在載圖前擲骰，連沒中的結果也要沿用，名牌和回執才會跟圖片一致
+        this.isShiny = who?.shiny ?? rollShiny();
+        this.sprite = who?.sprite ?? createPokemonSprite(id, this.isShiny);
+        this.img = this.sprite.img;
         this.img.style.height = `${Math.round(CONFIG.baseSize * sizeScale)}px`;
-        // 使用 PokéAPI 的 GitHub Raw 資源庫，這是第五世代的動態 GIF，非常可愛
-        // （色違版只差一層 shiny/ 目錄，動圖與靜圖皆同）
-        this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/${shinyDir}${this.id}.gif`;
-
-        // 載入失敗處理 (有些稀有 ID 可能沒有動圖)。
-        // 備援只有一次機會：觸發時先換掛「最終防線」再換圖，
-        // 靜態圖也失敗（網路異常、來源被擋）就整隻隱藏，
-        // 不露瀏覽器的破圖示，也杜絕 onerror 反覆觸發的重試迴圈
-        this.img.onerror = () => {
-            this.img.onerror = () => {
-                this.img.onerror = null;
-                this.el.style.display = 'none';
-            };
-            // 動圖失敗，退回使用一般靜態圖（色違同樣有 shiny/ 靜態圖）
-            this.img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${shinyDir}${this.id}.png`;
-        };
-
-        // 圖片載入後把影子寬度對齊「實際顯示寬度 × shadowWidthRatio」
-        // （換成備援圖時 load 會再觸發一次，寬度自動跟著重算）
-        this.img.addEventListener('load', () => {
-            if (this.img.offsetWidth) {
-                const ratio = CONFIG.shadowWidthRatio ?? 0.9;
-                this.shadowW = Math.round(this.img.offsetWidth * ratio);
-                this.shadow.style.width = `${this.shadowW}px`;
-            }
-        });
 
         // 心情對話框（發呆時隨機冒出）。
         // 放大倍率取整數，像素才不會被非整數縮放糊掉：小體型 2x、大體型 3x。
@@ -173,16 +177,68 @@ class Pokemon {
 
         // 初始化渲染
         this.updateDOM();
+        // 換人要先對準原來的位置、送走舊成員，再讓白光和星星一起出現
+        if (!who?.swap) this.appear();
+    }
 
+    appear(swapped = false) {
         // 色違登場儀式：一出場必定亮出金色閃光（不吃 bubbleChance 機率，
         // 但尊重 bubblePosition=none 的全域關閉），4 秒後自動收起。
         // 這個閃光同樣是一種心情表達，且是色違的專屬署名，所以整段期間上鎖：
         // 登場後隨即發呆（或被戳）不會把它瞬間換成別的心情、也不會提前收走。
         // 星星特效等圖片載入、本體現身那一刻再炸開，儀式感才對得上
-        if (this.isShiny) {
-            this.showEmote('sparkle', 4000, true);
-            this.img.addEventListener('load', () => this.celebrateShiny(), { once: true });
+        if (this.isShiny && !swapped) this.showEmote('sparkle', 4000, true);
+        this.sprite.whenReady(loaded => {
+            if (this.removed) return; // 離場後才載好，別再排一條星星重播鏈
+            if (!loaded) {
+                this.el.style.display = 'none'; // 兩張都失敗，別露出破圖示
+                return;
+            }
+            // 圖片進了容器才量得到實際顯示寬度
+            if (this.img.offsetWidth) {
+                this.shadowW = Math.round(this.img.offsetWidth * (CONFIG.shadowWidthRatio ?? 0.9));
+                this.shadow.style.width = `${this.shadowW}px`;
+            }
+            if (this.isShiny) {
+                if (swapped) this.showEmote('sparkle', 4000, true);
+                this.celebrateShiny();
+            }
+            if (swapped) this.revealSwap();
+        });
+    }
+
+    takePlace(old) {
+        this.direction = old.direction;
+        const align = center => {
+            const width = this.img.offsetWidth || CONFIG.baseSize * this.sizeScale;
+            const minX = window.innerWidth * CONFIG.bounds.min;
+            const maxX = window.innerWidth * CONFIG.bounds.max - width;
+            this.x = Math.max(minX, Math.min(center - width / 2, maxX));
+            this.updateDOM();
+        };
+        align(old.centerX());
+        if (this.img.complete) return;
+        // 圖還沒來時只能先估寬度。載好再校正一次，保留中間已經走過的距離
+        const half = this.centerX() - this.x;
+        this.img.addEventListener('load', () => {
+            if (!this.removed && this.state !== 'HELD') align(this.x + half);
+        }, { once: true });
+    }
+
+    revealSwap() {
+        const finish = () => {
+            this.img.classList.remove('swap-flash');
+            if (this.removed || this.state === 'HELD') return;
+            this.jump();
+            if (!this.isShiny) this.showEmote('exclaim', EXCLAIM_MS);
+        };
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            finish();
+            return;
         }
+        this.img.addEventListener('animationend', finish, { once: true });
+        this.img.addEventListener('animationcancel', finish, { once: true });
+        this.img.classList.add('swap-flash');
     }
 
     // 每一幀的邏輯更新 (Update Loop)
@@ -621,6 +677,8 @@ class Pokemon {
     // 色違登場的慶祝特效：一圈像素星星從本體中心向外炸開、漸淡。
     // 圖片載入後才觸發（本體現身的那一刻），星星本身用完即丟
     celebrateShiny() {
+        // 圖片載好之前可能已經被 burst 點過名，重播只留一條
+        clearTimeout(this.burstTimer);
         // 背景分頁沒人在看，星星白放（清理還得靠 animationend，
         // 背景的動畫時鐘不可靠）——跳過這輪，重播排程照常鏈下去，
         // 切回分頁後的下一輪就看得到

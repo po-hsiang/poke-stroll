@@ -116,6 +116,11 @@ function makeElement(tag) {
         tagName: tag,
         style: makeStyle(),
         className: '',
+        classList: {
+            contains: name => el.className.split(/\s+/).includes(name),
+            add(name) { if (!this.contains(name)) el.className += ' ' + name; },
+            remove(name) { el.className = el.className.split(/\s+/).filter(c => c !== name).join(' '); },
+        },
         children: [],
         listeners: {},
         offsetWidth: 0,
@@ -124,13 +129,24 @@ function makeElement(tag) {
         appendChild(c) { this.children.push(c); return c; },
         removed: false,
         remove() { this.removed = true; }, // stub 不真的拆樹，記旗標供斷言
-        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-        dispatch(type) { (this.listeners[type] || []).forEach(fn => fn()); },
+        addEventListener(type, fn, options) {
+            const listeners = this.listeners[type] ||= [];
+            if (!options?.once) return listeners.push(fn);
+            const once = ev => {
+                listeners.splice(listeners.indexOf(once), 1);
+                fn(ev);
+            };
+            listeners.push(once);
+        },
+        dispatch(type, ev) { [...(this.listeners[type] || [])].forEach(fn => fn(ev)); },
     };
     if (tag === 'img') {
         // sprite 載入後才有尺寸：測試裡手動 dispatch('load') 前先塞好寬高
         el.offsetWidth = 120;
         el.offsetHeight = 128;
+        el.complete = false;
+        el.load = () => { el.complete = true; el.dispatch('load'); };
+        el.fail = () => el.onerror();
     }
     return el;
 }
@@ -3189,12 +3205,15 @@ group('19. 色違星星特效定時重播');
         const boot = search => {
             const world = {
                 posted: [], socks: [], timers: [], clock: 1000000,
-                frame: { src: '', contentWindow: { postMessage: m => world.posted.push(m) } },
+                frame: { ...makeElement('iframe'), contentWindow: { postMessage: m => world.posted.push(m) } },
+                window: makeElement('window'), warnings: [],
                 status: { style: {}, dataset: {}, textContent: '' },
                 help: { hidden: true },
             };
             const box = {
-                console, URLSearchParams, Math, Number, JSON, String, Array, Object,
+                console: { warn: (...args) => world.warnings.push(args) }, URLSearchParams, Math, Number, JSON, String, Array, Object,
+                window: world.window,
+                fetch: async url => ({ json: async () => ({ cmd: 'feed', count: 2, req: url }) }),
                 Date: { now: () => world.clock },
                 location: { search },
                 document: { getElementById: id => world[id] },
@@ -3202,11 +3221,15 @@ group('19. 色違星星特效定時重播');
                 WebSocket: function (url) {
                     this.url = url;
                     this.sent = [];
+                    this.readyState = 0;
+                    this.open = () => { this.readyState = 1; this.onopen(); };
                     this.send = line => this.sent.push(line);
-                    this.close = () => {};
+                    this.close = () => { this.readyState = 3; this.onclose(); };
                     world.socks.push(this);
                 },
             };
+            box.WebSocket.OPEN = 1;
+            world.reply = (data, source = world.frame.contentWindow) => world.window.dispatch('message', { data, source });
             vm.createContext(box);
             vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/bridge.js'), 'utf8') + '\nstartBridge();',
                 box, { filename: srcUrl('js/bridge.js') });
@@ -3271,6 +3294,84 @@ group('19. 色違星星特效定時重播');
         check('status=off → 狀態列收起來，功能照常；presenceIdle=0 不排掃名單的計時器',
             quiet.status.style.display === 'none' && quiet.status.textContent === ''
             && quiet.posted.length === 1 && quiet.timers.length === 0);
+
+        // ---- 控制通道：一個 frame 一道指令，回執只回這條 ----
+        const url = 'ws://127.0.0.1:9100/overlay';
+        const ctrl = boot('?control=' + url + '&allow=none&presence=on&hello=HELLO');
+        check('只設 control → 不顯示用法，iframe load 前不連', ctrl.help.hidden && ctrl.socks.length === 0);
+        ctrl.frame.dispatch('load');
+        ctrl.frame.dispatch('load');
+        const socket = ctrl.socks[0];
+        check('iframe 載好才連控制通道，重載也只連一次', ctrl.socks.length === 1 && socket?.url === url);
+        const receipt = { ns: 'poke-stroll', re: 'swap', req: 0, ok: true, previous: null };
+        ctrl.reply(receipt);
+        socket.open();
+        check('連上前不送回執、連上不送 hello，狀態列看得出控制通道已連線',
+            socket.sent.length === 0 && /控制通道已連線/.test(ctrl.status.textContent));
+        for (const bad of ['!feed', 'PING x', '{', 'null', '42', '[]', '{"cmd":3}', '{"text":"!poke"}',
+            '{"cmd":"poke"}\n{"cmd":"burst"}', { cmd: 'poke' }]) say(ctrl, bad);
+        check('只認整個文字 frame 是一個 JSON 物件且 cmd 是字串，其他安靜跳過',
+            !ctrl.posted.length && !socket.sent.length && !ctrl.warnings.length);
+        const change = { cmd: 'swap', key: 'xiaoming', label: '小明', req: 0, sender: 'svc-a', ns: 'other' };
+        say(ctrl, JSON.stringify(change));
+        say(ctrl, JSON.stringify({ cmd: 'future', sender: 'svc-a', req: '7', extra: [1] }));
+        check('控制通道原樣轉送並鎖住 ns，不吃 allow=none、cooldown，也不算到場',
+            ctrl.posted.length === 2 && JSON.stringify(ctrl.posted[0]) === JSON.stringify({ ...change, ns: 'poke-stroll' })
+            && ctrl.posted[1].cmd === 'future' && ctrl.posted[1].extra[0] === 1 && ctrl.posted[1].req === '7',
+            sentCmds(ctrl));
+        ctrl.reply(receipt, {});
+        ctrl.reply({ ...receipt, ns: 'other' });
+        ctrl.reply({ ns: 'poke-stroll', re: 'poke', ok: true });
+        ctrl.reply({ ns: 'poke-stroll', cmd: 'swap', req: 0 });
+        check('不是自己 iframe 的回執、沒有 req 或 ns 不對都不回傳', socket.sent.length === 0);
+        const refused = { ...receipt, req: '7', ok: false, reason: 'rate limited' };
+        ctrl.reply(receipt);
+        ctrl.reply(refused);
+        check('帶 req 的成功與失敗回執各回一個 JSON frame，數字 0 不漏掉',
+            socket.sent.length === 2 && socket.sent[0] === JSON.stringify(receipt)
+            && socket.sent[1] === JSON.stringify(refused) && ctrl.warnings.length === 1);
+        socket.readyState = 2;
+        ctrl.reply(receipt);
+        socket.close();
+        ctrl.reply(receipt);
+        check('控制通道關閉中與斷線時不送，狀態列看得出斷線',
+            socket.sent.length === 2 && /控制通道已斷線/.test(ctrl.status.textContent));
+        ctrl.timers.find(t => t.ms === 1000).fn();
+        ctrl.socks[1].open();
+        ctrl.reply(receipt);
+        check('重新連上只回新連線，不補送斷線期間的回執',
+            ctrl.socks[1].sent.length === 1 && ctrl.socks[1].sent[0] === JSON.stringify(receipt) && socket.sent.length === 2);
+
+        const mixed = boot('?ws=wss://your-service.example/stream&control=' + url);
+        check('並用時一般來源照舊先連', mixed.socks.length === 1 && mixed.socks[0].url.startsWith('wss:'));
+        mixed.frame.dispatch('load');
+        const waits = [];
+        for (let i = 0; i < 7; i++) {
+            mixed.socks.at(-1).onerror();
+            const retryTimer = mixed.timers.shift();
+            waits.push(retryTimer.ms);
+            retryTimer.fn();
+        }
+        check('控制通道連不上只排一次重試，1→30 秒封頂，不洗 console',
+            waits.join() === '1000,2000,4000,8000,16000,30000,30000' && !mixed.timers.length && !mixed.warnings.length);
+        const second = mixed.socks.at(-1);
+        second.open();
+        say(mixed, '{"cmd":"join","key":"a","req":"7"}');
+        say(mixed, '{"cmd":"swap","key":"a"}');
+        say(mixed, '!swap');
+        check('一般 ws 不放行 swap，合法 JSON 指令的 req 也不外流',
+            sentCmds(mixed) === '[{"ns":"poke-stroll","cmd":"join","key":"a"}]', sentCmds(mixed));
+        check('一般來源更新狀態時仍看得出控制通道已連線', /控制通道已連線/.test(mixed.status.textContent));
+        second.close();
+        check('控制通道連上過，退避從一秒重新算', mixed.timers[0].ms === 1000);
+        const polling = boot('?poll=https://your-service.example/latest.json&control=' + url + '&status=off');
+        polling.frame.dispatch('load');
+        polling.socks[0].open();
+        say(polling, '{"cmd":"poke","req":"1"}');
+        await new Promise(resolve => setImmediate(resolve));
+        check('輪詢與控制通道並存，status=off 都收起來',
+            polling.status.style.display === 'none' && !polling.status.textContent
+            && polling.posted.map(m => m.cmd).join() === 'poke,feed' && !('req' in polling.posted[1]));
 
         // ---- 橋接頁本身 ----
         const bridgeHtml = fs.readFileSync(path.join(ROOT, 'bridge.html'), 'utf8');
@@ -4499,6 +4600,445 @@ group('19. 色違星星特效定時重播');
         CONFIG.nametag = savedMode;
         CONFIG.team = savedTeam;
         [sandbox.window.POKE_TYPES, sandbox.window.POKE_SUBTYPES, sandbox.window.POKE_NAMES] = savedTables;
+    }
+
+    // =====================================================
+    group('48. 開場代號、換一隻與回執');
+    {
+        const saved = { ...CONFIG };
+        const savedSearch = sandbox.location.search;
+        const savedTypes = sandbox.window.POKE_TYPES;
+        const random = Math.random;
+        const size = sandbox.getSizeScale;
+        const flush = () => new Promise(resolve => setImmediate(resolve));
+        const byKey = key => T.pokemons.filter(p => p.key === key);
+        const command = (cmd, args = {}) => send({ ns: 'poke-stroll', cmd, ...args });
+        // 離開 DOM 預載的圖也要能指名。哪張先到、哪張退回靜圖、哪張一直不來都由測試決定
+        const create = sandbox.document.createElement;
+        const images = [];
+        sandbox.document.createElement = tag => {
+            const el = create(tag);
+            if (tag === 'img') images.push(el);
+            return el;
+        };
+        const sprites = () => images.filter(img => img.className === 'sprite');
+        const swap = (key, args = {}) => {
+            const start = images.length;
+            command('swap', { key, ...args });
+            return images.slice(start).find(img => img.className === 'sprite');
+        };
+        const reset = () => { T.remoteStamps.length = 0; replies.length = 0; };
+        const flash = p => p.img.classList.contains('swap-flash');
+        timers.clear(); // 前面各組留在場外的星星與客串排程不參與換人計時
+        Object.assign(CONFIG, { nametag: 'on', team: null, shinyChance: 0, nightRoster: 0,
+            remoteRateLimit: 100, flybyChance: 0, bubblePosition: 'side', drag: 'on' });
+        Math.random = () => 0;
+        reset();
+
+        // 真的走開場那一段，避免只驗到網址讀得出來，代號卻沒有交到建構子手上
+        sandbox.location.search = '?ids=25,143,25,143&labels=小明,,,阿華&keys=%20xm%20,,xm,ahua';
+        T.applyQueryOverrides(CONFIG);
+        check('keys 去空白、重複只留第一個，空格不讓後面遞補',
+            JSON.stringify(CONFIG.keys) === '["xm",null,null,"ahua"]', JSON.stringify(CONFIG.keys));
+        await sandbox.init();
+        const old = T.pokemons[0];
+        const host = T.pokemons[1];
+        check('開場代號與名牌照順序帶進建構子',
+            old.key === 'xm' && old.label === '小明' && !host.key && !T.pokemons[2].key
+            && T.pokemons[3].key === 'ahua' && T.pokemons[3].label === '阿華');
+        const keysOf = query => {
+            sandbox.location.search = query;
+            const cfg = { ...CONFIG, keys: ['keep'] };
+            T.applyQueryOverrides(cfg);
+            return cfg.keys;
+        };
+        check('keys 全空等於不給，沒帶就留下設定', keysOf('?keys=,,%20') === null && keysOf('')[0] === 'keep');
+        const long = 'x'.repeat(64);
+        const many = keysOf('?keys=' + long + '1,' + long + '2,' + Array.from({ length: 55 }, (_, i) => i));
+        check('keys 只收前 50 格，整理成 64 字後才排除重複',
+            many.length === 50 && many[0] === long && many[1] === null && many[2] === '0');
+        T.pokemons.length = 2;
+        sandbox.location.search = savedSearch;
+
+        command('poke', { key: 'xm', req: 0 });
+        check('poke 回執同步送出，req 數字 0 原樣回', replies.length === 1 && lastReply().req === 0 && lastReply().count === 1);
+        command('roster');
+        check('沒帶 req 的回執不多欄位', replies.length === 2 && !('req' in lastReply()));
+        command('spawn', { id: -1, req: ' 01 ' });
+        check('參數失敗也同步帶回 req，不去空白', lastReply().req === ' 01 ' && lastReply().ok === false);
+        command('poke', { req: long + '1' });
+        check('req 字串最多 64 字', lastReply().req === long);
+        const emoji = '🌟'.repeat(64);
+        command('poke', { req: emoji });
+        check('req 的 64 個字不切開表情符號', lastReply().req === emoji);
+        command('poke', { req: {} });
+        check('req 型別不對就不帶', !('req' in lastReply()));
+        command('constructor', { req: 'no' });
+        check('unknown cmd 也回 req，原型上的名字不算指令', lastReply()?.reason === 'unknown cmd' && lastReply().req === 'no');
+        CONFIG.remoteRateLimit = 1;
+        swap('xm', { req: 'limit' });
+        check('rate limited 當場回同一個 req', lastReply().reason === 'rate limited' && lastReply().req === 'limit');
+        CONFIG.remoteRateLimit = 100;
+        reset();
+        swap(' ', { req: 'bad' });
+        await flush();
+        check('swap 必須給代號，失敗也有 req', lastReply()?.ok === false && lastReply().reason === 'key is required'
+            && lastReply().req === 'bad');
+
+        CONFIG.minId = CONFIG.maxId = 25;
+        swap('xm');
+        await flush();
+        check('名單只有自己 → no other candidate，舊的留在原位',
+            lastReply()?.ok === false && lastReply().reason === 'no other candidate'
+            && T.pokemons[0] === old && !old.el.removed);
+        CONFIG.maxId = 143;
+        CONFIG.team = 'electric';
+        sandbox.window.POKE_TYPES = { 25: 'electric', 143: 'electric' };
+        reset();
+        // 骰子固定拿第一個，兩隻候選的第一個就是自己
+        old.img.offsetWidth = 60;
+        old.x = 480;
+        old.direction = -1;
+        CONFIG.shinyChance = 1;
+        const containers = appEl.children.length;
+        const preloadTimer = timerId;
+        const preset = swap(' xm ', { req: '7', label: '別的名字' });
+        check('查體型時不先移除、不先回執', !replies.length && T.pokemons[0] === old && !old.el.removed);
+        CONFIG.shinyChance = 0; // 交接時再擲一次就一定會露餡
+        await flush();
+        check('色違預載的是該編號的色違動圖', preset.src.endsWith('/animated/shiny/143.gif'), preset.src);
+        const deadline = timers.get(preloadTimer)?.at;
+        check('體型查完還在等圖，舊成員照常在場，不先建新名牌或回執',
+            T.pokemons[0] === old && !old.el.removed && !replies.length && appEl.children.length === containers);
+        check('圖還沒來，不先演白光', !preset.classList.contains('swap-flash'));
+        preset.fail();
+        await flush();
+        check('退回色違備援圖也要等 load', preset.src.endsWith('/pokemon/shiny/143.png')
+            && !preset.classList.contains('swap-flash') && T.pokemons[0] === old && !replies.length);
+        old.x += 20;
+        old.direction = 1;
+        const center = old.centerX();
+        preset.offsetWidth = 160;
+        preset.load();
+        await flush();
+        check('備援圖載好就收掉兩秒計時器', deadline === now + 2000 && !timers.has(preloadTimer));
+        const shiny = T.pokemons[0];
+        check('swap 跟著 team 抽，第一隻撞到自己就拿第二隻，身體中心和方向沿用交接當下的',
+            shiny !== old && shiny.id === 143 && shiny.centerX() === center && shiny.direction === old.direction
+            && shiny.el.style.transform.includes(shiny.x + 'px') && T.pokemons.length === 2 && old.el.removed);
+        check('代號不變，舊名牌優先於另一個 label', shiny.key === 'xm' && shiny.label === '小明'
+            && shiny.nametag.children[1].textContent === '小明');
+        const result = lastReply();
+        check('站上來才回一次，回執有新舊名字、編號與預載前擲出的色違',
+            replies.length === 1 && result?.ns === 'poke-stroll' && result.re === 'swap' && result.req === '7'
+            && result.ok && result.key === 'xm' && result.id === 143 && result.name === '卡比獸'
+            && result.shiny === true && shiny.isShiny && result.previous?.id === 25 && result.previous.name === '皮卡丘',
+            JSON.stringify(result));
+        check('交接直接用已經載好的色違靜圖，寬度變了仍對準中心，影子也跟上',
+            shiny.img === preset && shiny.isShiny && flash(shiny) && shiny.centerX() === center && !shiny.jumpV
+            && shiny.shadowW === Math.round(160 * CONFIG.shadowWidthRatio));
+        shiny.img.dispatch('animationend');
+        check('白光演完收掉 class 並起跳，色違仍是金色閃光',
+            !flash(shiny) && shiny.jumpV > 0 && shiny.bubbleName === 'sparkle' && shiny.bubbleLocked);
+        const css = html.match(/@keyframes swap-flash\s*\{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1];
+        check('白光掛在 sprite，只動 filter 和 opacity，不搶 transform',
+            /\.sprite\.swap-flash\s*\{\s*animation: swap-flash 0\.6s/.test(html)
+            && css?.includes('filter:') && css.includes('opacity:') && !css.includes('transform'));
+
+        CONFIG.shinyChance = 0;
+        const stars = shiny.burstTimer;
+        T.throwBerry(shiny.centerX(), 120);
+        const berry = shiny.targetBerry;
+        shiny.el.listeners.pointerdown[0]({ button: 0, clientX: center, clientY: 100 });
+        const held = shiny.state === 'HELD';
+        const replaying = timers.has(stars);
+        reset();
+        let atReply;
+        handlers[0]({
+            data: { ns: 'poke-stroll', cmd: 'swap', key: 'xm' },
+            source: { postMessage: msg => {
+                atReply = { oldGone: shiny.el.removed, member: T.pokemons[0], flashing: flash(T.pokemons[0]) };
+                replies.push(msg);
+            } },
+        });
+        const gif = sprites().at(-1);
+        CONFIG.shinyChance = 1; // 也要保留「沒有中色違」的結果
+        await flush();
+        advance(450);
+        await flush();
+        check('動圖慢了 450ms，原本那隻和牠追的果實都還在', T.pokemons[0] === shiny
+            && !shiny.el.removed && T.getBerries().includes(berry) && !replies.length && !flash(shiny));
+        gif.load();
+        await flush();
+        CONFIG.shinyChance = 0;
+        const plain = T.pokemons[0];
+        check('動圖載好後先交接、亮白光，才回執一次，普通圖不重擲色違',
+            atReply?.oldGone && atReply.member === plain && atReply.flashing && replies.length === 1
+            && gif === plain.img && gif.src.endsWith('/animated/25.gif') && !plain.isShiny && lastReply().shiny === false);
+        check('換走的那一隻收掉果實、影子、星星重播鏈和本體',
+            berry && berry.el.removed && berry.shadow.removed && !T.getBerries().includes(berry)
+            && replaying && !timers.has(stars) && shiny.el.removed);
+        check('拖曳中的那一隻換走也會鬆手', held && shiny.state !== 'HELD' && vm.runInContext('dragTarget === null', sandbox));
+        check('一般成員載好只開始白光', flash(plain) && plain.jumpV === 0 && !plain.bubbleName);
+        plain.img.dispatch('animationend');
+        check('白光褪去才跳一下、冒驚嘆號', !flash(plain) && plain.jumpV > 0 && plain.bubbleName === 'exclaim');
+        plain.startGreet(host, 1, 1000, plain.x);
+        host.startGreet(plain, -1, 1000, host.x);
+        plain.img.offsetWidth = 40;
+        plain.x = sandbox.window.innerWidth * CONFIG.bounds.min;
+        sandbox.window.matchMedia = media => ({ matches: media === '(prefers-reduced-motion: reduce)' });
+        swap('xm').load();
+        await flush();
+        check('寒暄中換人，對方回去散步', host.state === 'WALKING' && host.greetPartner === null && !plain.greetPartner);
+        const edge = T.pokemons[0];
+        check('體型變寬，中心對齊後會夾回左界', edge.x === sandbox.window.innerWidth * CONFIG.bounds.min);
+        check('減少動態效果省掉白光，不等 animationend', !flash(edge) && edge.jumpV > 0 && edge.bubbleName === 'exclaim');
+        delete sandbox.window.matchMedia;
+        CONFIG.team = null;
+        CONFIG.minId = CONFIG.maxId = 25;
+        reset();
+        const missing = swap('new', { label: ' 阿華 ' });
+        await flush();
+        check('代號不在場上也先等圖，不提早入隊或回執', !byKey('new').length && !replies.length);
+        missing.fail();
+        missing.fail();
+        await flush();
+        check('兩張圖都載不到就不入隊，回 image not loaded',
+            replies.length === 1 && lastReply().ok === false && lastReply().reason === 'image not loaded' && !byKey('new').length);
+        swap('new', { label: ' 阿華 ' }).load();
+        await flush();
+        const added = byKey('new')[0];
+        check('不在場上當成 join，名牌用 label，previous 是 null（上一次失敗沒有卡住代號）',
+            added?.label === '阿華' && lastReply()?.ok && lastReply().previous === null && added.id === lastReply().id);
+        CONFIG.minId = CONFIG.maxId = 143;
+        const kept = swap('new');
+        kept.fail();
+        kept.fail();
+        await flush();
+        check('在場上的兩張圖都載不到，原本那一隻留著、沒有換掉',
+            lastReply()?.ok === false && lastReply().reason === 'image not loaded'
+            && byKey('new')[0] === added && !added.el.removed && added.el.style.display !== 'none');
+        CONFIG.minId = CONFIG.maxId = 25;
+        while (T.pokemons.length < T.QUERY_PARAMS.count.max) T.pokemons.push(host);
+        swap('too-many');
+        await flush();
+        check('滿隊擋新的代號', lastReply()?.reason === 'party is full' && !byKey('too-many').length);
+        edge.label = null;
+        swap('xm', { label: '補上' }).load();
+        await flush();
+        check('滿隊仍可換，舊的沒有自訂文字才用 label', lastReply()?.ok && T.pokemons.length === T.QUERY_PARAMS.count.max
+            && byKey('xm')[0].label === '補上' && byKey('xm')[0].id === 25);
+        T.pokemons.length = 2;
+
+        reset();
+        command('join', { key: 'pending', id: 143, label: '原本' });
+        check('join 查體型之前就同步回執', replies.length === 1 && lastReply().id === 143 && !byKey('pending').length);
+        const takeover = swap('pending', { label: '接手' });
+        await flush();
+        check('接手入隊後，原本 join 的回呼不能趁等圖時把成員放上來', !byKey('pending').length && replies.length === 1);
+        takeover.load();
+        await flush();
+        check('swap 接手正在入隊的代號，舊回呼先到也只站上 swap 抽的那一隻',
+            byKey('pending').length === 1 && byKey('pending')[0].id === 25 && byKey('pending')[0].label === '接手'
+            && replies.length === 2 && lastReply().ok && lastReply().previous === null);
+        CONFIG.minId = CONFIG.maxId = 143;
+        const timerStart = timerId;
+        const cancelled = swap('pending', { req: 'cancel' });
+        await flush();
+        const waiting = [...timers.keys()].filter(id => id >= timerStart);
+        command('leave', { key: 'pending' });
+        check('leave 在 swap 之前同步回執並移除', lastReply()?.re === 'leave' && lastReply().ok && !byKey('pending').length);
+        await flush();
+        check('等圖被 leave 取消就回失敗並清掉逾時計時器，不等圖片或兩秒',
+            waiting.length === 1 && !timers.has(waiting[0]) && lastReply()?.reason === 'key not found');
+        const afterLeave = replies.length;
+        cancelled.load();
+        await flush();
+        check('換到一半被 leave 送走，回 key not found 且不重生',
+            lastReply()?.reason === 'key not found' && lastReply().req === 'cancel' && !byKey('pending').length
+            && afterLeave === replies.length);
+        swap('absent');
+        command('leave', { key: 'absent' });
+        command('join', { key: 'absent', id: 25 });
+        await flush();
+        check('取消還沒入隊的 swap 後同代號重入，舊指令不碰新成員',
+            byKey('absent').length === 1 && byKey('absent')[0].id === 25 && lastReply()?.reason === 'key not found');
+        CONFIG.minId = 25;
+        CONFIG.maxId = 26;
+        reset();
+        // 兩次都先抽到 26，故意讓第二次查詢先完成。輪到它交接時必須改抽 25、重新查體型
+        let releaseFirst;
+        const lookups = [];
+        sandbox.getSizeScale = id => {
+            lookups.push(id);
+            if (lookups.length === 1) return new Promise(resolve => { releaseFirst = resolve; });
+            return Promise.resolve(id === 25 ? 0.6 : 1);
+        };
+        const imageA = swap('xm', { req: 'a' });
+        const imageB = swap('xm', { req: 'b' });
+        check('查體型和等前一道時就同時預載兩張圖', lookups.join() === '26,26'
+            && imageA !== imageB && imageA.src.endsWith('/26.gif') && imageB.src.endsWith('/26.gif'));
+        imageB.load();
+        imageA.load();
+        await flush();
+        check('兩道可同時查體型，後一道先查完也要等交接', lookups.join() === '26,26'
+            && !replies.length && byKey('xm')[0].id === 25);
+        releaseFirst(1);
+        await flush();
+        const redraw = sprites().at(-1);
+        check('撞種改抽後先保留前一道剛換上來的那一隻，等重抽的圖',
+            replies.length === 1 && byKey('xm')[0].img === imageA && redraw.src.endsWith('/25.gif'));
+        redraw.load();
+        await flush();
+        sandbox.getSizeScale = size;
+        check('同一代號連換兩次都成功，每次都和換的當下不同種',
+            replies.length === 2 && replies.every(r => r.ok && r.previous && r.id !== r.previous.id)
+            && replies[0].req === 'a' && replies[0].previous.id === 25 && replies[0].id === 26
+            && replies[1].req === 'b' && replies[1].previous.id === 26 && replies[1].id === 25
+            && byKey('xm').length === 1 && byKey('xm')[0].id === 25, JSON.stringify(replies));
+        check('撞到剛換上來的那一種會重抽並查對體型',
+            lookups.join() === '26,26,25' && byKey('xm')[0].sizeScale === 0.6 && byKey('xm')[0].img === redraw, lookups.join());
+        reset();
+        const ahead = swap('xm');
+        const unlucky = swap('xm');
+        unlucky.fail();
+        unlucky.fail();
+        ahead.load();
+        await flush();
+        sprites().at(-1).load();
+        await flush();
+        check('反正要重抽的那一張載不到沒關係，看的是重抽那一張',
+            replies.length === 2 && replies.every(r => r.ok) && byKey('xm')[0].id === 25, JSON.stringify(replies));
+
+        CONFIG.shinyChance = 1;
+        const delayed = swap('xm');
+        await flush();
+        advance(2000);
+        await flush();
+        const late = byKey('xm')[0];
+        CONFIG.shinyChance = 0;
+        swap('xm').load();
+        await flush();
+        delayed.load();
+        check('色違已經換走才載好圖，不排星星重播也不演白光',
+            late.isShiny && late.el.removed && !timers.has(late.burstTimer) && !flash(late));
+
+        // 動圖拖到快兩秒才失敗，換備援圖不能把等待時間歸零
+        reset();
+        const stillHere = byKey('xm')[0];
+        stillHere.x = 480; // 留出變寬的空間，避免左界把中心往右推
+        const slow = swap('xm', { req: 'slow' });
+        await flush();
+        advance(1900);
+        slow.fail();
+        advance(99);
+        await flush();
+        check('等圖 1999ms 還是原來那一隻，也還沒有回執',
+            !replies.length && byKey('xm')[0] === stillHere && !stillHere.el.removed);
+        advance(1);
+        await flush();
+        const timedOut = byKey('xm')[0];
+        check('動圖與靜圖共用兩秒，滿 2000ms 就交接、回執，白光還得等圖',
+            stillHere.el.removed && timedOut.img === slow && !flash(timedOut)
+            && replies.length === 1 && lastReply().ok && lastReply().req === 'slow');
+        const timeoutCenter = timedOut.centerX();
+        slow.offsetWidth = 176;
+        slow.load();
+        await flush();
+        check('逾時後才載好的備援圖仍會演白光、校正位置，不多回一次',
+            flash(timedOut) && timedOut.centerX() === timeoutCenter && replies.length === 1);
+        const lost = swap('xm');
+        await flush();
+        advance(2000);
+        await flush();
+        lost.fail();
+        lost.fail();
+        const hidden = byKey('xm')[0];
+        check('逾時交接之後才確定兩張都載不到，那一隻收起來，不演白光',
+            hidden.img === lost && lost.onerror === null && hidden.el.style.display === 'none' && !flash(hidden));
+        swap('xm').load(); // 換回原來那一種，接著驗兩道一起等
+        await flush();
+
+        // 同時送兩道，兩張圖和身高查詢都沒回應，撞種重抽也只有再等兩秒的額度
+        reset();
+        sandbox.getSizeScale = () => new Promise(() => {});
+        swap('xm', { req: 'slow-a' });
+        swap('xm', { req: 'slow-b' });
+        advance(2000);
+        await flush();
+        check('身高和圖片都沒來，兩秒時第一道用保底體型交接，第二道已開始重抽',
+            replies.length === 1 && lastReply().req === 'slow-a' && byKey('xm')[0].sizeScale === T.fallbackSizeScale()
+            && sprites().at(-1).src.endsWith('/' + timedOut.id + '.gif'));
+        advance(2000);
+        await flush();
+        sandbox.getSizeScale = size;
+        check('兩道連換又撞種，全都逾時也能在四秒內回完',
+            replies.length === 2 && replies.every(r => r.ok && r.previous.id !== r.id)
+            && lastReply().req === 'slow-b' && lastReply().previous.id === replies[0].id);
+
+        reset();
+        const firstTimer = timerId;
+        const waitA = swap('xm', { req: 'wait-a' });
+        const waitB = swap('xm', { req: 'wait-b' });
+        await flush();
+        const pendingTimers = [...timers.keys()].filter(id => id >= firstTimer);
+        command('leave', { key: 'xm' });
+        await flush();
+        check('同代號兩道都在等圖，離場一次就取消兩道、清掉兩個計時器',
+            pendingTimers.length === 2 && pendingTimers.every(id => !timers.has(id))
+            && replies.length === 3 && replies[0].re === 'leave'
+            && replies.slice(1).every(r => !r.ok && r.reason === 'key not found')
+            && replies.slice(1).map(r => r.req).sort().join() === 'wait-a,wait-b');
+        command('join', { key: 'xm', id: 25 });
+        await flush();
+        const rejoined = byKey('xm')[0];
+        waitB.load();
+        waitA.load();
+        await flush();
+        check('兩張舊圖晚到，不影響同代號重新入隊的成員',
+            rejoined && byKey('xm').length === 1 && byKey('xm')[0] === rejoined && !flash(rejoined) && replies.length === 4);
+
+        reset();
+        sandbox.getSizeScale = () => Promise.reject(new Error('查體型失敗'));
+        swap('failed', { req: 42 });
+        await flush();
+        sandbox.getSizeScale = size;
+        check('非同步失敗也只回一次 ok:false，帶回 req', replies.length === 1 && lastReply()?.re === 'swap'
+            && lastReply().ok === false && lastReply().req === 42 && !byKey('failed').length);
+        command('join', { key: 'failed', id: 25 });
+        await flush();
+        check('查體型失敗，代號沒有卡在入隊中', byKey('failed').length === 1 && !lastReply().existing);
+        reset();
+        while (T.pokemons.length < T.QUERY_PARAMS.count.max - 1) T.pokemons.push(host);
+        swap('last-slot').load();
+        swap('over-limit').load();
+        await flush();
+        check('只剩一個名額，同時補兩個代號不會超過隊伍上限',
+            T.pokemons.length === T.QUERY_PARAMS.count.max && replies.length === 2
+            && replies[0].ok && replies[1].reason === 'party is full');
+        T.pokemons.splice(0, T.pokemons.length, rejoined, host);
+        reset();
+        CONFIG.minId = 1;
+        CONFIG.maxId = 143;
+        CONFIG.sunTime = 3;
+        CONFIG.nightRoster = 1;
+        sandbox.window.POKE_TYPES = { 92: 'ghost', 93: 'ghost' };
+        swap('xm').load();
+        await flush();
+        // 骰子釘在 0，照全範圍抽就是第一個；偏抽夜行系的話會是 92
+        check('swap 不吃深夜的夜行偏好，指名要換的每一種機會都一樣', lastReply()?.id === 1 && lastReply().previous?.id === 25);
+        swap('night-owl').load();
+        await flush();
+        check('半夜用 swap 新來的也一樣不偏抽', byKey('night-owl')[0]?.id === 1);
+        command('join', { key: 'sleepy' });
+        check('同一個時刻 join 照舊偏抽', lastReply()?.id === 92);
+
+        T.pokemons.length = 0;
+        reset();
+        Math.random = random;
+        sandbox.document.createElement = create;
+        sandbox.window.POKE_TYPES = savedTypes;
+        Object.assign(CONFIG, saved);
     }
 
     console.log(`\n${'='.repeat(46)}\n通過 ${pass} 項，失敗 ${fail} 項\n${'='.repeat(46)}`);

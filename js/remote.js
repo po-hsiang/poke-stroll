@@ -9,16 +9,111 @@
 const REMOTE_NS = 'poke-stroll';
 const remoteStamps = []; // 最近一秒內已處理的指令時戳（節流滑動窗）
 
-// 代號（key）：串接方替某一隻取的識別字，之後 poke / leave 用它指名。
+// 代號（key）：串接方替某一隻取的識別字，之後 poke / swap / leave 用它指名。
 // 圖鑑編號指不出「哪一隻」（五隻伊布都是 133），代號才說得清楚是誰的那一隻。
 // 字串與數字都收，去掉前後空白、最多 64 個字；空的就當沒帶
 function remoteKey(raw) {
     if (typeof raw !== 'string' && typeof raw !== 'number') return null;
     return String(raw).trim().slice(0, 64) || null;
 }
-// 已經答應入隊、還在查體型的那幾隻（key → 圖鑑編號）。查體型是非同步的，
-// 這段空檔同一個 key 再來一次，不記著就會生出兩隻
+// 每次入隊各用一筆 { id }，連同一個代號、同一種也能分出是哪次查體型
 const remoteJoining = new Map();
+// 同一代號的換人照送達順序交接。離場就斷開這一串，免得舊指令換掉重新入隊的那一隻
+const remoteSwaps = new Map();
+const SWAP_WAIT_MS = 2000;
+
+// 同一代號可能有幾張圖一起等，離場就全數叫醒，讓每一道都能立刻回 key not found
+function cancelSwaps(key) {
+    const turn = remoteSwaps.get(key);
+    if (!turn) return;
+    remoteSwaps.delete(key);
+    turn.waiting.forEach(stop => stop());
+}
+
+// 動圖與備援圖共用兩秒。身高表若缺這一隻，查 API 也只等到同一個期限，
+// 逾時先用保底體型；圖則繼續載，載好才演白光。failed 是兩張都確定載不到
+async function prepareSwap(id, shiny, turn) {
+    const sprite = createPokemonSprite(id, shiny);
+    let scale, stop, failed = false;
+    const limit = new Promise(resolve => {
+        const timer = setTimeout(resolve, SWAP_WAIT_MS);
+        stop = () => { clearTimeout(timer); resolve(); };
+        turn.waiting.add(stop);
+    });
+    try {
+        const ready = Promise.all([
+            getSizeScale(id).then(value => { scale = value; }),
+            new Promise(sprite.whenReady).then(loaded => { failed = !loaded; }),
+        ]);
+        await Promise.race([ready, limit]);
+        return { sprite, scale: scale ?? fallbackSizeScale(), failed };
+    } finally {
+        stop();
+        turn.waiting.delete(stop);
+    }
+}
+
+function removeMember(victim) {
+    victim.removed = true; // 圖可能晚於離場才載好，別再啟動登場特效
+    clearTimeout(victim.burstTimer);
+    clearTimeout(victim.bubbleTimer);
+    if (victim.targetBerry) removeBerry(victim.targetBerry);
+    victim.breakGreet();
+    releaseDrag(victim);
+    victim.el.remove();
+}
+
+function partyFull() {
+    return pokemons.length >= (QUERY_PARAMS.count?.max ?? 50);
+}
+
+// 查體型、載圖、等前一道同時進行，只有交接要排隊。前一道失敗也輪得到下一道
+async function swapMember(key, label, turn) {
+    const before = pokemons.find(p => p.key === key);
+    if (!before && partyFull()) return { ok: false, reason: 'party is full' };
+    const other = current => pickOther(CONFIG.minId, CONFIG.maxId, current);
+    let id = other(before?.id);
+    if (id === null) return { ok: false, reason: 'no other candidate' };
+    if (!before && !turn.last) {
+        turn.entry = { id };
+        remoteJoining.set(key, turn.entry);
+    }
+
+    const shiny = rollShiny();
+    const [prepared] = await Promise.allSettled([prepareSwap(id, shiny, turn), turn.last]);
+    if (remoteSwaps.get(key) !== turn) return { ok: false, reason: 'key not found' };
+    if (prepared.status === 'rejected') throw prepared.reason;
+    let { sprite, scale, failed } = prepared.value;
+    const old = pokemons.find(p => p.key === key);
+    if (!old && partyFull()) return { ok: false, reason: 'party is full' };
+    // 只有前一道剛好換成同一種才再抽。輪到自己之後，後面的都還在等
+    if (old?.id === id) {
+        id = other(old.id);
+        if (id === null) return { ok: false, reason: 'no other candidate' };
+        ({ sprite, scale, failed } = await prepareSwap(id, shiny, turn));
+        if (remoteSwaps.get(key) !== turn) return { ok: false, reason: 'key not found' };
+    }
+    // 圖一張都沒有還換上去，畫面上就是平白少一隻
+    if (failed) return { ok: false, reason: 'image not loaded' };
+
+    // 舊的繼續散步到交接那一刻，位置、方向與名牌都取當下的值
+    const lane = old ? 0 : randomInt(0, Math.max(0, CONFIG.count - 1));
+    const next = new Pokemon(id, app, scale, lane, groundLevel,
+        { key, label: old?.label ?? label, swap: true, shiny, sprite });
+    if (old) {
+        next.takePlace(old);
+        pokemons[pokemons.indexOf(old)] = next;
+        removeMember(old);
+    } else {
+        remoteJoining.delete(key);
+        pokemons.push(next);
+    }
+    next.appear(true);
+    return {
+        ok: true, key, id, name: pokeName(id), shiny: next.isShiny,
+        previous: old ? { id: old.id, name: pokeName(old.id) } : null,
+    };
+}
 
 const REMOTE_COMMANDS = {
     // 客串一隻：帶 id 指定誰路過（不限飛行系，遙控的卡比獸也能飛），
@@ -89,10 +184,10 @@ const REMOTE_COMMANDS = {
                 return { ok: true, id: mate.id, key, existing: true };
             }
             if (remoteJoining.has(key)) {
-                return { ok: true, id: remoteJoining.get(key), key, existing: true };
+                return { ok: true, id: remoteJoining.get(key).id, key, existing: true };
             }
         }
-        if (pokemons.length >= (QUERY_PARAMS.count?.max ?? 50)) {
+        if (partyFull()) {
             return { ok: false, reason: 'party is full' };
         }
         let id;
@@ -105,10 +200,12 @@ const REMOTE_COMMANDS = {
             // 有代號也照樣抽：每次入隊都是隨機的一隻，離場之前一直是牠
             id = pickOne(CONFIG.minId, CONFIG.maxId);
         }
-        if (key) remoteJoining.set(key, id);
+        const entry = { id };
+        if (key) remoteJoining.set(key, entry);
         getSizeScale(id).then(scale => {
-            // 查體型的這段空檔被 leave 取消了：別把已經送走的那一隻又生出來
-            if (key && !remoteJoining.delete(key)) return;
+            // leave 會取消，swap 會接手，兩種情況都不能動到後來那一筆
+            if (key && remoteJoining.get(key) !== entry) return;
+            if (key) remoteJoining.delete(key);
             // 出生跑道隨機挑一條，跟開頁時的排隊邏輯同一套座標系
             pokemons.push(new Pokemon(
                 id, app, scale, randomInt(0, Math.max(0, CONFIG.count - 1)), groundLevel,
@@ -116,14 +213,28 @@ const REMOTE_COMMANDS = {
         });
         return key ? { ok: true, id, key } : { ok: true, id };
     },
+    swap(msg) {
+        const key = remoteKey(msg.key);
+        if (!key) return { ok: false, reason: 'key is required' };
+        const turn = remoteSwaps.get(key) ?? { waiting: new Set() };
+        remoteSwaps.set(key, turn);
+        const result = swapMember(key, cleanLabel(msg.label), turn);
+        turn.last = result;
+        return result.finally(() => {
+            if (remoteSwaps.get(key) !== turn || turn.last !== result) return;
+            remoteSwaps.delete(key);
+            if (turn.entry && remoteJoining.get(key) === turn.entry) remoteJoining.delete(key);
+        });
+    },
     // 送走一隻常駐成員：帶 key 送那一隻，帶 id 指定圖鑑編號（同編號多隻就送最晚入隊的），
     // 都不帶就隨機挑。最後一隻不送——空蕩蕩的頁尾看起來像壞掉
     leave(msg) {
         const key = remoteKey(msg.key);
-        // 還在查體型、沒真的站上來的那一隻：取消入隊就是送走
+        // 還在查體型或載圖、沒真的站上來的那一隻：取消入隊就是送走
         if (key && remoteJoining.has(key)) {
-            const id = remoteJoining.get(key);
+            const { id } = remoteJoining.get(key);
             remoteJoining.delete(key);
+            cancelSwaps(key);
             return { ok: true, id, key };
         }
         if (pokemons.length <= 1) {
@@ -140,11 +251,8 @@ const REMOTE_COMMANDS = {
             idx = randomInt(0, pokemons.length - 1);
         }
         const [victim] = pokemons.splice(idx, 1);
-        clearTimeout(victim.burstTimer); // 色違的星星重播鏈一併收掉
-        if (victim.targetBerry) removeBerry(victim.targetBerry); // 別留孤兒果實
-        victim.breakGreet(); // 寒暄到一半被送走：放對方自由
-        releaseDrag(victim);  // 正被抓在手上就先鬆手，游標別拖著除名的元素
-        victim.el.remove();
+        cancelSwaps(victim.key);
+        removeMember(victim);
         return key ? { ok: true, id: victim.id, key } : { ok: true, id: victim.id };
     },
     // 天降果實：隨機位置掉 count 顆（不帶就隨機顆數）。
@@ -198,11 +306,15 @@ function handleRemoteMessage(e) {
     if (!msg || typeof msg !== 'object' || msg.ns !== REMOTE_NS) return; // 不是寄給我們的信，別拆
     if ((CONFIG.remote ?? 'on') === 'off') return; // 總開關關閉：連回執都不給，像沒這功能
     const reply = payload => {
+        // req 是發送方拿來對帳的，數字 0 和字串 "0" 要能分得出來
+        const receipt = { ns: REMOTE_NS, re: msg.cmd ?? null, ...payload };
+        if (typeof msg.req === 'string') receipt.req = Array.from(msg.req).slice(0, 64).join('');
+        else if (typeof msg.req === 'number') receipt.req = msg.req;
         // 回執讓串接方能除錯與確認送達；對方視窗可能已經關了，失敗就算了
-        try { e.source && e.source.postMessage({ ns: REMOTE_NS, re: msg.cmd ?? null, ...payload }, '*'); }
+        try { e.source && e.source.postMessage(receipt, '*'); }
         catch (err) { /* 靜默 */ }
     };
-    const fn = REMOTE_COMMANDS[msg.cmd];
+    const fn = Object.hasOwn(REMOTE_COMMANDS, msg.cmd) && REMOTE_COMMANDS[msg.cmd];
     if (!fn) {
         console.warn(`[PokéFooter] 未知的遙控指令：${msg.cmd}`);
         return reply({ ok: false, reason: 'unknown cmd' });
@@ -214,6 +326,12 @@ function handleRemoteMessage(e) {
         return reply({ ok: false, reason: 'rate limited' });
     }
     remoteStamps.push(t);
-    reply(fn(msg));
+    // 只有等結果的指令才延後回執，其他指令在這一輪就回
+    const result = fn(msg);
+    if (typeof result?.then === 'function') {
+        result.then(reply, () => reply({ ok: false }));
+    } else {
+        reply(result);
+    }
 }
 window.addEventListener('message', handleRemoteMessage);

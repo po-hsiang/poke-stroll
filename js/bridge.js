@@ -50,6 +50,7 @@ function parseBridgeConfig(search) {
     return {
         ws: qs.get('ws') ?? null,
         poll: qs.get('poll') ?? null,
+        control: qs.get('control') ?? null,
         pollInterval: num('pollInterval', 3000, 500, 600000),
         // 連上之後要先送出的行（| 分隔）：有些文字協定得先報到才會開始送資料
         hello: (qs.get('hello') ?? '').split('|').filter(Boolean),
@@ -232,6 +233,42 @@ function makeBridgePresence(cfg) {
 // 執行期：連線、轉譯、投遞。由 bridge.html 在 DOM 就緒後呼叫，
 // 上面那些純函式不碰 DOM，所以測試可以單獨拿來驗
 // ---------------------------------------------------------
+// 來源與控制通道各自退避，連上其中一條不會讓另一條又從一秒開始重試。
+// 回執只送給此刻連著的那一端，斷線期間不累積舊訊息
+function connectBridgeSocket(url, setStatus, onOpen, onFrame) {
+    let backoff = BRIDGE_BACKOFF_MS;
+    let current = null;
+    const connect = () => {
+        setStatus('wait', '連線中…');
+        let sock;
+        try {
+            sock = new WebSocket(url);
+        } catch (e) {
+            setStatus('down', `連線位址無效：${url}`);
+            return;
+        }
+        sock.onopen = () => {
+            current = sock;
+            backoff = BRIDGE_BACKOFF_MS;
+            onOpen?.(sock);
+            setStatus('live', '已連線');
+        };
+        sock.onmessage = ev => onFrame(ev.data, sock);
+        sock.onclose = () => {
+            current = null;
+            setStatus('down', `已斷線，${Math.round(backoff / 1000)} 秒後重連…`);
+            setTimeout(connect, backoff);
+            backoff = Math.min(backoff * 2, BRIDGE_BACKOFF_MAX);
+        };
+        // onerror 之後一定會來 onclose，重連與狀態提示交給它一個地方做就好
+        sock.onerror = () => sock.close();
+    };
+    connect();
+    return data => {
+        if (current && current.readyState === WebSocket.OPEN) current.send(JSON.stringify(data));
+    };
+}
+
 function startBridge() {
     const cfg = parseBridgeConfig(location.search);
     const frame = document.getElementById('frame');
@@ -243,22 +280,56 @@ function startBridge() {
     let sent = 0;
 
     if (cfg.status === 'off') statusEl.style.display = 'none';
-    const setStatus = (state, text) => {
+    let sourceStatus = null;
+    let controlStatus = null;
+    const renderStatus = () => {
         if (cfg.status === 'off') return;
-        statusEl.dataset.state = state;
-        statusEl.textContent = text;
+        const parts = [controlStatus, sourceStatus].filter(Boolean);
+        statusEl.dataset.state = parts.find(s => s.state !== 'live')?.state ?? 'live';
+        statusEl.textContent = parts.map(s => s.text).join(' · ');
+    };
+    const setStatus = (state, text) => {
+        sourceStatus = { state, text };
+        renderStatus();
     };
 
+    let sendReceipt;
+    window.addEventListener('message', e => {
+        const data = e.data;
+        if (e.source !== frame.contentWindow || data?.ns !== BRIDGE_NS || typeof data.re !== 'string') return;
+        if (data.ok === false) console.warn('[PokéBridge] 指令被拒絕：', data);
+        if (data.req !== undefined) sendReceipt?.(data);
+    });
+
+    if (cfg.control) {
+        const setControl = (state, text) => {
+            controlStatus = { state, text: '控制通道' + text };
+            renderStatus();
+        };
+        setControl('wait', '等待 widget 載入…');
+        // 對方一連上就可能送第一道指令。等 iframe 掛好監聽器，才不會永遠等不到回執
+        frame.addEventListener('load', () => {
+            sendReceipt = connectBridgeSocket(cfg.control, setControl, null, raw => {
+                // 可信通道一個文字 frame 就是一道指令，不拆行、不翻譯，也不計入到場名單
+                if (typeof raw !== 'string') return;
+                let msg;
+                try { msg = JSON.parse(raw); } catch (e) { return; }
+                if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.cmd !== 'string') return;
+                frame.contentWindow.postMessage({ ...msg, ns: BRIDGE_NS }, '*');
+            });
+        }, { once: true });
+    }
     frame.src = './pokemon_footer_widget.html' + (cfg.query ? '?' + cfg.query : '');
 
     // 沒設定來源：這一頁自己說明用法，不要開著一個什麼都不做的空白頁
     if (!cfg.ws && !cfg.poll) {
+        if (cfg.control) return;
         helpEl.hidden = false;
         setStatus('idle', '未設定訊息來源');
         return;
     }
 
-    // 投遞一道指令。回執由 bridge.html 的 message 監聽器接
+    // 來源只送翻譯過的欄位，不帶 req，回執才不會混進控制通道
     const post = msg => {
         frame.contentWindow.postMessage({ ns: BRIDGE_NS, ...msg }, '*');
         sent++;
@@ -283,39 +354,14 @@ function startBridge() {
     }
 
     if (cfg.ws) {
-        let backoff = BRIDGE_BACKOFF_MS;
-        const connect = () => {
-            setStatus('wait', '連線中…');
-            let sock;
-            try {
-                sock = new WebSocket(cfg.ws);
-            } catch (e) {
-                // 網址格式就不對（協定寫錯之類）：重連也不會變好，直說
-                setStatus('down', `連線位址無效：${cfg.ws}`);
-                return;
+        connectBridgeSocket(cfg.ws, setStatus, sock => cfg.hello.forEach(line => sock.send(line)), (raw, sock) => {
+            for (const line of String(raw).split(/\r?\n/)) {
+                if (!line) continue;
+                // 保活：許多文字協定會定期送 PING，沒回就把你踢掉
+                if (line.startsWith('PING')) { sock.send('PONG' + line.slice(4)); continue; }
+                deliver(line);
             }
-            sock.onopen = () => {
-                backoff = BRIDGE_BACKOFF_MS; // 連上了，退避歸零
-                cfg.hello.forEach(line => sock.send(line));
-                setStatus('live', '已連線');
-            };
-            sock.onmessage = ev => {
-                for (const line of String(ev.data).split(/\r?\n/)) {
-                    if (!line) continue;
-                    // 保活：許多文字協定會定期送 PING，沒回就把你踢掉
-                    if (line.startsWith('PING')) { sock.send('PONG' + line.slice(4)); continue; }
-                    deliver(line);
-                }
-            };
-            sock.onclose = () => {
-                setStatus('down', `已斷線，${Math.round(backoff / 1000)} 秒後重連…`);
-                setTimeout(connect, backoff);
-                backoff = Math.min(backoff * 2, BRIDGE_BACKOFF_MAX);
-            };
-            // onerror 之後一定會來 onclose，重連的排程交給它一個地方做就好
-            sock.onerror = () => sock.close();
-        };
-        connect();
+        });
         return;
     }
 

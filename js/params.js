@@ -158,6 +158,20 @@ function applyQueryOverrides(config) {
         config.labels = list.some(Boolean) ? list : null;
     }
 
+    // 代號要先照遙控的規則整理再比對，否則前後差一個空白就會指到兩隻。
+    // config.js 手填的清單也走同一條路，重複的那一格留空，別讓後面的往前挪
+    const keys = qs.get('keys');
+    if (keys !== null || config.keys) {
+        const seen = new Set();
+        const list = (keys !== null ? keys.split(',') : config.keys).slice(0, 50).map(raw => {
+            const key = remoteKey(raw);
+            if (!key || seen.has(key)) return null;
+            seen.add(key);
+            return key;
+        });
+        config.keys = list.some(Boolean) ? list : null;
+    }
+
     // team=fire（或 team=ghost,dark）：只抽這些屬性的寶可夢。
     // 白名單外的特例，跟 ids 一樣手動處理——因為它收的是「清單」，
     // 而 enum 只驗單一個值。打錯的屬性名逐一剔除，全部都打錯就當作沒帶
